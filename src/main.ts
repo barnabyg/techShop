@@ -9,9 +9,39 @@ import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
 import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
 import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
+import { loadGame, saveGame, type SaveStorage } from './core/save.js';
 import './style.css';
 
-const state: GameState = createInitialState();
+/** localStorage can throw on access in private mode; fall back to a fresh game. */
+function safeStorage(): SaveStorage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function loadInitialState(): GameState {
+  const storage = safeStorage();
+  if (!storage) return createInitialState();
+  try {
+    return loadGame(storage);
+  } catch {
+    return createInitialState();
+  }
+}
+
+const state: GameState = loadInitialState();
+
+function autosave(): void {
+  const storage = safeStorage();
+  if (!storage) return;
+  try {
+    saveGame(state, storage);
+  } catch {
+    // Autosave is best-effort; never break the game loop for storage errors.
+  }
+}
 const canvas = document.getElementById('game');
 const hud = document.getElementById('hud');
 const promptEl = document.getElementById('prompt');
@@ -332,6 +362,8 @@ window.addEventListener('resize', () => {
 const customerRenderer = new CustomerRenderer(scene);
 let spawnTimer = 0;
 let nextSpawnIn = 3;
+const AUTOSAVE_INTERVAL_SECONDS = 15;
+let autosaveTimer = 0;
 
 function renderQueue(): void {
   const queued = queuedCustomers(state);
@@ -356,10 +388,19 @@ function tick(): void {
   requestAnimationFrame(tick);
   const delta = Math.min(clock.getDelta(), 0.05);
   for (const dayEvent of tickDay(state, delta)) {
-    if (dayEvent.type === 'dayComplete') showDaySummary(dayEvent.summary);
-    else toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
+    if (dayEvent.type === 'dayComplete') {
+      showDaySummary(dayEvent.summary);
+      autosave();
+    } else {
+      toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
+    }
   }
   if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
+  autosaveTimer += delta;
+  if (autosaveTimer >= AUTOSAVE_INTERVAL_SECONDS) {
+    autosaveTimer = 0;
+    autosave();
+  }
   spawnTimer += delta;
   if (spawnTimer >= nextSpawnIn) {
     spawnTimer = 0;
