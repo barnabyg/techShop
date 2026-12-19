@@ -8,6 +8,19 @@ import {
 import { productById } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
+import {
+  BACK_ROOM_FLOOR_MAT,
+  BOARD_MAT,
+  CEILING_MAT,
+  COUNTER_MAT,
+  FLOOR_MAT,
+  HOUSING_MAT,
+  SHELF_MAT,
+  WALL_MAT,
+  cachedBoxGeometry,
+  cachedPlaneGeometry,
+  disposeGroupContents,
+} from './textures.js';
 
 export interface Interactable {
   readonly id: string;
@@ -35,16 +48,6 @@ export interface ShopBuild {
   refreshStorage(state: GameState): void;
 }
 
-const FLOOR = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.9 });
-const WALL = new THREE.MeshStandardMaterial({ color: 0xe8e6df, roughness: 0.95 });
-const SHELF_MAT = new THREE.MeshStandardMaterial({ color: 0x5b4a36, roughness: 0.7 });
-const BOARD_MAT = new THREE.MeshStandardMaterial({ color: 0x8a6d4d, roughness: 0.8 });
-const COUNTER_MAT = new THREE.MeshStandardMaterial({
-  color: 0x37414a,
-  roughness: 0.5,
-  metalness: 0.3,
-});
-
 function box(
   w: number,
   h: number,
@@ -54,7 +57,7 @@ function box(
   y: number,
   z: number,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const mesh = new THREE.Mesh(cachedBoxGeometry(w, h, d), mat);
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -100,47 +103,61 @@ export function buildCrateVisual(productId: string, quantity: number): THREE.Gro
 export function buildShop(state: GameState): ShopBuild {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x11151c);
+  scene.fog = new THREE.Fog(0x11151c, 15, 45);
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x556677, 1.1);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff2d9, 1.9);
   sun.position.set(4, 10, 2);
   sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -12;
+  sun.shadow.camera.right = 12;
+  sun.shadow.camera.top = 10;
+  sun.shadow.camera.bottom = -10;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 30;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
   scene.add(sun);
   for (const x of [-7, -2.5, 2.5, 7]) {
+    // Recessed housing flush with the ceiling, panel inset below it.
+    scene.add(box(2.4, 0.05, 1.0, HOUSING_MAT, x, 3.5, -2));
     const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.08, 0.8),
+      cachedBoxGeometry(2.2, 0.08, 0.8),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: 0xffffff,
         emissiveIntensity: 0.9,
       }),
     );
-    panel.position.set(x, 3.4, -2);
+    panel.position.set(x, 3.47, -2);
     scene.add(panel);
     const light = new THREE.PointLight(0xffffff, 12, 12, 1.8);
     light.position.set(x, 3.1, -2);
     scene.add(light);
   }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), FLOOR);
+  const floor = new THREE.Mesh(cachedPlaneGeometry(20, 14), FLOOR_MAT);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
-  const backRoomFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(20, 3.5),
-    new THREE.MeshStandardMaterial({ color: 0x6b655c, roughness: 1 }),
-  );
+  const backRoomFloor = new THREE.Mesh(cachedPlaneGeometry(20, 3.5), BACK_ROOM_FLOOR_MAT);
   backRoomFloor.rotation.x = -Math.PI / 2;
   backRoomFloor.position.set(0, 0.01, 5.25);
   backRoomFloor.receiveShadow = true;
   scene.add(backRoomFloor);
-  scene.add(box(20, 3.5, 0.3, WALL, 0, 1.75, -7.15));
-  scene.add(box(20, 3.5, 0.3, WALL, 0, 1.75, 7.15));
-  scene.add(box(0.3, 3.5, 14, WALL, -10.15, 1.75, 0));
-  scene.add(box(0.3, 3.5, 14, WALL, 10.15, 1.75, 0));
+  const ceiling = new THREE.Mesh(cachedPlaneGeometry(20, 14), CEILING_MAT);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = 3.5;
+  ceiling.receiveShadow = true;
+  scene.add(ceiling);
+  scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, -7.15));
+  scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, 7.15));
+  scene.add(box(0.3, 3.5, 14, WALL_MAT, -10.15, 1.75, 0));
+  scene.add(box(0.3, 3.5, 14, WALL_MAT, 10.15, 1.75, 0));
   // Partition with doorway gap |x| < 1.
-  scene.add(box(9, 3.5, 0.3, WALL, -5.5, 1.75, 3.5));
-  scene.add(box(9, 3.5, 0.3, WALL, 5.5, 1.75, 3.5));
+  scene.add(box(9, 3.5, 0.3, WALL_MAT, -5.5, 1.75, 3.5));
+  scene.add(box(9, 3.5, 0.3, WALL_MAT, 5.5, 1.75, 3.5));
 
   const interactables: Interactable[] = [];
   const colliders: ShopBuild['colliders'] = [
@@ -240,10 +257,7 @@ export function buildShop(state: GameState): ShopBuild {
   function refreshShelves(current: GameState): void {
     for (const { group, slot, statusMat } of shelfBoards) {
       const live = current.shelves.find((entry) => entry.id === slot.id);
-      while (group.children.length > 0) {
-        const child = group.children.pop();
-        if (child) group.remove(child);
-      }
+      disposeGroupContents(group);
       const count = live?.stock ?? 0;
       for (let i = 0; i < count; i++) {
         const item = buildProduct(productById(slot.productId).shape);
@@ -271,10 +285,7 @@ export function buildShop(state: GameState): ShopBuild {
   scene.add(storageGroup);
   const crateInteractables: Interactable[] = [];
   function refreshStorage(current: GameState): void {
-    while (storageGroup.children.length > 0) {
-      const child = storageGroup.children.pop();
-      if (child) storageGroup.remove(child);
-    }
+    disposeGroupContents(storageGroup);
     crateInteractables.length = 0;
     current.storage.forEach((crate, index) => {
       const x = -8 + (index % 6) * 1.6;

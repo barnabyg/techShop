@@ -97,6 +97,7 @@ renderer.toneMappingExposure = 1.15;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
 camera.position.set(0, 1.6, 2.5);
@@ -106,6 +107,28 @@ let pitch = 0;
 const built = buildShop(state);
 const scene = built.scene;
 scene.add(camera);
+
+// Procedural environment map (#15): a small emissive-room scene run
+// through a PMREM generator, so standard materials get believable
+// reflections without any downloaded HDR asset.
+{
+  const envScene = new THREE.Scene();
+  const room = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 6, 10),
+    new THREE.MeshBasicMaterial({ color: 0x404650, side: THREE.BackSide }),
+  );
+  envScene.add(room);
+  const ceilingLight = new THREE.Mesh(
+    new THREE.PlaneGeometry(6, 3),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  ceilingLight.position.y = 3;
+  ceilingLight.rotation.x = Math.PI / 2;
+  envScene.add(ceilingLight);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  pmrem.dispose();
+}
 
 const carriedGroup = new THREE.Group();
 carriedGroup.position.set(0.38, -0.34, -0.62);
@@ -529,6 +552,15 @@ interface TechShopDebug {
   readonly state: GameState;
   teleport(x: number, z: number): void;
   readonly pointerLocked: boolean;
+  /** Renderer statistics (#15 leak check): geometries/textures/calls. */
+  readonly rendererInfo: {
+    readonly calls: number;
+    readonly triangles: number;
+    readonly geometries: number;
+    readonly textures: number;
+  };
+  /** Re-run shelf + storage refreshes against current state (e2e only). */
+  refresh(): void;
 }
 
 declare global {
@@ -548,6 +580,17 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
     },
     get pointerLocked(): boolean {
       return document.pointerLockElement === gameCanvas;
+    },
+    get rendererInfo() {
+      return {
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+      };
+    },
+    refresh(): void {
+      refreshAll();
     },
   };
 }
