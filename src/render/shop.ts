@@ -127,6 +127,28 @@ function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandar
   return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
 }
 
+/** Fascia banner: the shop name in large letters above the shopfront window. */
+function fasciaMaterial(): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 100;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#173a4d';
+  ctx.fillRect(0, 0, 1200, 100);
+  ctx.fillStyle = '#e8a013';
+  ctx.fillRect(0, 88, 1200, 12);
+  ctx.fillStyle = '#f5f2ea';
+  ctx.font = 'bold 68px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TECH SHOP', 600, 46);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
+}
+
 /**
  * Wood for one crate. Created per crate (rather than shared module
  * singletons) so disposeGroupContents can release the material and its
@@ -279,6 +301,66 @@ export function buildShop(state: GameState): ShopBuild {
   // Partition with doorway gap |x| < 1.
   scene.add(box(9, 3.5, 0.3, WALL_MAT, -5.5, 1.75, 3.5));
   scene.add(box(9, 3.5, 0.3, WALL_MAT, 5.5, 1.75, 3.5));
+  // Door frame: posts flush with the wall ends and a lintel across the top.
+  scene.add(box(0.14, 2.4, 0.36, SHELF_MAT, -1.0, 1.2, 3.5));
+  scene.add(box(0.14, 2.4, 0.36, SHELF_MAT, 1.0, 1.2, 3.5));
+  scene.add(box(2.14, 0.15, 0.36, SHELF_MAT, 0, 2.475, 3.5));
+  // Solid door panel hinged at the west post, ajar (~35°) into the back room.
+  const doorGroup = new THREE.Group();
+  doorGroup.position.set(-0.93, 0, 3.5);
+  doorGroup.rotation.y = (-Math.PI / 180) * 35;
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x6b4f33, roughness: 0.7 });
+  const doorPanel = box(1.86, 2.4, 0.05, doorMat, 0.93, 1.2, 0);
+  doorGroup.add(doorPanel);
+  doorGroup.add(box(0.05, 0.05, 0.05, HOUSING_MAT, 1.72, 1.05, 0.05));
+  scene.add(doorGroup);
+
+  // Shopfront window on the north wall interior face (z = -6.9), proud of
+  // the wall, with a display ledge flush against it (z -7.1..-6.9).
+  const frameMat = HOUSING_MAT;
+  scene.add(box(4.2, 0.12, 0.08, frameMat, 0, 2.76, -6.88)); // top rail
+  scene.add(box(4.2, 0.12, 0.08, frameMat, 0, 0.9, -6.88)); // bottom rail
+  scene.add(box(0.12, 1.86, 0.08, frameMat, -2.04, 1.83, -6.88));
+  scene.add(box(0.12, 1.86, 0.08, frameMat, 2.04, 1.83, -6.88));
+  scene.add(box(0.08, 1.74, 0.06, frameMat, 0, 1.83, -6.87)); // centre mullion
+  scene.add(box(3.96, 0.08, 0.06, frameMat, 0, 1.83, -6.87));
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbfe3f5,
+    transparent: true,
+    opacity: 0.25,
+    roughness: 0.1,
+    metalness: 0.3,
+    depthWrite: false,
+  });
+  scene.add(box(3.96, 1.74, 0.02, glassMat, 0, 1.83, -6.89));
+  scene.add(box(4.2, 0.08, 0.2, BOARD_MAT, 0, 0.86, -7.0)); // display ledge
+  const heroLaptop = buildProduct('laptop');
+  heroLaptop.position.set(-1.3, 0.9, -6.88);
+  scene.add(heroLaptop);
+  const heroMonitor = buildProduct('monitor');
+  heroMonitor.position.set(0, 0.9, -6.95);
+  scene.add(heroMonitor);
+  const heroConsole = buildProduct('console');
+  heroConsole.position.set(1.3, 0.9, -6.92);
+  scene.add(heroConsole);
+
+  // Fascia signage above the window.
+  const fascia = new THREE.Mesh(cachedPlaneGeometry(6, 0.5), fasciaMaterial());
+  fascia.position.set(0, 3.15, -6.88);
+  fascia.receiveShadow = true;
+  scene.add(fascia);
+
+  // Back-room racks flush against the side walls, clear of the crate grid
+  // (x -8..0, z 5.3..6.45) and the doorway. Depth 0.35, height 2.2, 3 shelves.
+  for (const rackX of [-9.825, 9.825]) {
+    const wallSide = rackX < 0 ? -1 : 1;
+    scene.add(box(0.04, 2.2, 2.6, SHELF_MAT, rackX + wallSide * 0.155, 1.1, 5.5));
+    scene.add(box(0.35, 2.2, 0.06, SHELF_MAT, rackX, 1.1, 4.23));
+    scene.add(box(0.35, 2.2, 0.06, SHELF_MAT, rackX, 1.1, 6.77));
+    for (const shelfY of [0.4, 1.1, 1.8]) {
+      scene.add(box(0.35, 0.05, 2.6, BOARD_MAT, rackX, shelfY, 5.5));
+    }
+  }
 
   const interactables: Interactable[] = [];
   const colliders: ShopBuild['colliders'] = [
