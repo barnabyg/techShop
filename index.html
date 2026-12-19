@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TechShop</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud" aria-label="Shop status"></div>
+    <div id="crosshair" aria-hidden="true"></div>
+    <div id="prompt" class="hidden" role="status"></div>
+    <div id="toast" role="status"></div>
+    <div id="order-screen" class="hidden"></div>
+    <div id="queue" class="hidden" aria-label="Till queue"></div>
+    <div id="capture">
+      <h1>TechShop</h1>
+      <p>
+        Click to capture the mouse, then walk with WASD and look with the mouse. Press E near an
+        interactable.
+      </p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
