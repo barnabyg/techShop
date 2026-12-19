@@ -6,6 +6,8 @@ import { MAX_CUSTOMERS, queuedCustomers, spawnCustomer, tickCustomers } from './
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
+import { createCheckoutScreen } from './ui/checkoutScreen.js';
+import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
 import './style.css';
 
 const state: GameState = createInitialState();
@@ -15,6 +17,7 @@ const promptEl = document.getElementById('prompt');
 const captureEl = document.getElementById('capture');
 const toastEl = document.getElementById('toast');
 const orderScreenEl = document.getElementById('order-screen');
+const checkoutScreenEl = document.getElementById('checkout-screen');
 const queueEl = document.getElementById('queue');
 if (
   !(canvas instanceof HTMLCanvasElement) ||
@@ -23,6 +26,7 @@ if (
   !captureEl ||
   !toastEl ||
   !orderScreenEl ||
+  !checkoutScreenEl ||
   !queueEl
 ) {
   throw new Error('Missing required DOM elements');
@@ -33,6 +37,7 @@ const promptNode: HTMLElement = promptEl;
 const captureNode: HTMLElement = captureEl;
 const toastNode: HTMLElement = toastEl;
 const orderRoot: HTMLElement = orderScreenEl;
+const checkoutRoot: HTMLElement = checkoutScreenEl;
 const queueNode: HTMLElement = queueEl;
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
@@ -120,6 +125,17 @@ const orderScreen = createOrderScreen(orderRoot, {
   toast,
 });
 
+const checkoutScreen = createCheckoutScreen(checkoutRoot, {
+  state,
+  onStateChanged: () => {
+    refreshAll();
+  },
+  onClose: () => {
+    void gameCanvas.requestPointerLock();
+  },
+  toast,
+});
+
 function nearestInteractable(): Interactable | null {
   let best: Interactable | null = null;
   let bestDistance = Infinity;
@@ -139,7 +155,7 @@ function handleInteract(target: Interactable): void {
       orderScreen.open();
       break;
     case 'till':
-      toast('Till — checkout arrives with a later stage.');
+      checkoutScreen.open();
       break;
     case 'shelf': {
       const slot = state.shelves.find((entry) => `shelf:${entry.id}` === target.id);
@@ -252,7 +268,13 @@ function tick(): void {
     if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, Math.random);
   }
   const customerEvents = tickCustomers(state, delta, Math.random);
+  for (const event of customerEvents) {
+    if (event.type === 'left' && event.reason === 'patience') {
+      applyPatienceDeparture(state, event.customerId);
+    }
+  }
   if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
+  applyEmptyShelfDrag(state, delta);
   renderQueue();
   customerRenderer.update(state);
   const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2;

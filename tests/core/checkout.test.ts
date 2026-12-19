@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyEmptyShelfDrag,
+  applyPatienceDeparture,
+  basketTotal,
+  checkoutCustomer,
+  frontCustomer,
+} from '../../src/core/checkout.js';
+import type { Customer } from '../../src/core/customers.js';
+import { createInitialState } from '../../src/core/state.js';
+
+function queuedCustomer(overrides: Partial<Customer> = {}): Customer {
+  return {
+    id: 'customer-1',
+    phase: 'queued',
+    wantedProductId: 'mouse',
+    basket: [{ productId: 'mouse', quantity: 2 }],
+    position: { x: -7.6, z: 2.9 },
+    facing: 0,
+    speed: 1,
+    patience: 40,
+    maxPatience: 40,
+    waypoints: [],
+    waypointIndex: 0,
+    pickAttempted: true,
+    queueIndex: 0,
+    ...overrides,
+  };
+}
+
+describe('basketTotal', () => {
+  it('uses player-set sell prices', () => {
+    const state = createInitialState();
+    state.prices.mouse = 20;
+    expect(basketTotal(state, queuedCustomer())).toBe(40);
+  });
+
+  it('falls back to the catalogue default when no price is set', () => {
+    const state = createInitialState();
+    delete state.prices.mouse;
+    expect(basketTotal(state, queuedCustomer())).toBe(30);
+  });
+});
+
+describe('checkoutCustomer', () => {
+  it('adds the total to cash, records sales, and removes the customer', () => {
+    const state = createInitialState();
+    state.customers.push(queuedCustomer());
+    const result = checkoutCustomer(state);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.total).toBe(30);
+    expect(state.cash).toBe(280);
+    expect(state.salesTodayAmount).toBe(30);
+    expect(state.salesTodayUnits).toBe(2);
+    expect(state.customers).toHaveLength(0);
+  });
+
+  it('gives the larger reputation gain when served promptly', () => {
+    const state = createInitialState();
+    state.customers.push(queuedCustomer({ patience: 40, maxPatience: 40 }));
+    const result = checkoutCustomer(state);
+    expect(result.ok).toBe(true);
+    expect(state.reputation).toBe(3.2);
+  });
+
+  it('gives the smaller reputation gain when patience is running low', () => {
+    const state = createInitialState();
+    state.customers.push(queuedCustomer({ patience: 5, maxPatience: 40 }));
+    const result = checkoutCustomer(state);
+    expect(result.ok).toBe(true);
+    expect(state.reputation).toBeCloseTo(3.1);
+  });
+
+  it('rejects checkout with an empty queue', () => {
+    const state = createInitialState();
+    expect(checkoutCustomer(state).ok).toBe(false);
+    expect(state.cash).toBe(250);
+  });
+
+  it('serves only the front of the queue', () => {
+    const state = createInitialState();
+    state.customers.push(
+      queuedCustomer({ id: 'customer-1', queueIndex: 0 }),
+      queuedCustomer({ id: 'customer-2', queueIndex: 1 }),
+    );
+    expect(frontCustomer(state)?.id).toBe('customer-1');
+    expect(checkoutCustomer(state, 'customer-2').ok).toBe(false);
+    expect(checkoutCustomer(state, 'customer-1').ok).toBe(true);
+    expect(frontCustomer(state)?.id).toBe('customer-2');
+  });
+
+  it('never lets reputation exceed the maximum', () => {
+    const state = createInitialState();
+    state.reputation = 5;
+    state.customers.push(queuedCustomer());
+    expect(checkoutCustomer(state).ok).toBe(true);
+    expect(state.reputation).toBe(5);
+  });
+});
+
+describe('applyPatienceDeparture', () => {
+  it('reduces reputation when a queued customer runs out of patience', () => {
+    const state = createInitialState();
+    state.customers.push(queuedCustomer({ phase: 'leaving', patience: 0 }));
+    expect(applyPatienceDeparture(state, 'customer-1')).toBe(-0.2);
+    expect(state.reputation).toBeCloseTo(2.8);
+  });
+
+  it('does nothing for an unknown or still-queued customer', () => {
+    const state = createInitialState();
+    state.customers.push(queuedCustomer({ phase: 'queued' }));
+    expect(applyPatienceDeparture(state, 'customer-1')).toBe(0);
+    expect(applyPatienceDeparture(state, 'nope')).toBe(0);
+    expect(state.reputation).toBe(3);
+  });
+
+  it('never lets reputation fall below zero', () => {
+    const state = createInitialState();
+    state.reputation = 0.1;
+    state.customers.push(queuedCustomer({ phase: 'leaving', patience: 0 }));
+    applyPatienceDeparture(state, 'customer-1');
+    expect(state.reputation).toBe(0);
+  });
+});
+
+describe('applyEmptyShelfDrag', () => {
+  it('decays reputation while any shelf is empty', () => {
+    const state = createInitialState();
+    expect(applyEmptyShelfDrag(state, 100)).toBeCloseTo(-0.2);
+    expect(state.reputation).toBeCloseTo(2.8);
+  });
+
+  it('does not decay when every shelf is stocked', () => {
+    const state = createInitialState();
+    for (const slot of state.shelves) slot.stock = 1;
+    expect(applyEmptyShelfDrag(state, 100)).toBe(0);
+    expect(state.reputation).toBe(3);
+  });
+
+  it('ignores non-positive dt', () => {
+    const state = createInitialState();
+    expect(applyEmptyShelfDrag(state, 0)).toBe(0);
+    expect(applyEmptyShelfDrag(state, -5)).toBe(0);
+  });
+});

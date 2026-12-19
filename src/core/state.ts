@@ -37,6 +37,9 @@ export interface GameState {
   storage: StorageCrate[];
   carriedCrateId: string | null;
   customers: Customer[];
+  /** Sales accumulated on the current day; reset on day rollover (#6). */
+  salesTodayAmount: number;
+  salesTodayUnits: number;
 }
 
 export function createInitialState(): GameState {
@@ -61,5 +64,7 @@ export function createInitialState(): GameState {
     storage: [],
     carriedCrateId: null,
     customers: [],
+    salesTodayAmount: 0,
+    salesTodayUnits: 0,
   };
 }

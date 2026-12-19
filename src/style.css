@@ -221,6 +221,83 @@ body {
   line-height: 1.5;
 }
 
+.checkout-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 28px;
+  background: rgb(17 21 28 / 96%);
+  color: #f5f2ea;
+}
+
+.checkout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.checkout-header h2 {
+  margin: 0;
+}
+
+.checkout-customer {
+  color: #b9c0c9;
+}
+
+.checkout-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 34rem;
+}
+
+.checkout-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid #26303a;
+}
+
+.checkout-total {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.checkout-empty {
+  color: #b9c0c9;
+  margin: 0;
+}
+
+.checkout-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.checkout-screen button {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 6px;
+  background: #2fa84f;
+  color: #fff;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.checkout-screen button:disabled {
+  background: #37414a;
+  cursor: default;
+}
+
+.checkout-close {
+  background: #37414a;
+}
+
 .hidden {
   display: none !important;
 }
