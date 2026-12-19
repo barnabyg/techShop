@@ -6,7 +6,9 @@ export const STARTING_DAY = 1;
 export const STARTING_REPUTATION = 3;
 export const SHELF_CAPACITY = 8;
 export const DAY_LENGTH_SECONDS = 600;
-export const RENT_AMOUNT = 100;
+/** Balance tuning (#8): £25/day, up from £20, so an empty shop bleeds
+ * visibly and rent is a real constraint on rapid expansion. */
+export const RENT_AMOUNT = 125;
 export const RENT_EVERY_DAYS = 5;
 
 /**

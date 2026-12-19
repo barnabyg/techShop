@@ -14,11 +14,13 @@ Then open the URL Vite prints (default <http://localhost:5173/>). Click the shop
 ## Verify
 
 ```powershell
+npm.cmd install
+npx.cmd playwright install chromium
 npm.cmd run verify
 ```
 
-Runs formatting check, lint, type checking, the headless Vitest suite, and a production build. CI runs the same command.
+Runs formatting check, lint, type checking, the headless Vitest suite, a production build, and the Playwright end-to-end test against the built app. CI runs the same command (installing Chromium first). The browser install is a one-time step per machine.
 
 ## Status
 
-Stage 1 (issue #2): walkable procedural shop, HUD, starting state. Ordering, customers, checkout, day cycle, and autosave land in subsequent tickets.
+MVP complete (#2–#8): walkable procedural shop, ordering, crate carrying and restocking, customer browsing and queueing, one-click till checkout with reputation, day cycle with rent and tier unlocks, versioned autosave, and Playwright end-to-end verification.

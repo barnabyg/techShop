@@ -2,6 +2,11 @@ import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
 import type { GameState, ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
+/** Balance tuning (#8): first customer arrives quickly, later spawns are
+ * spaced out so a day holds roughly 40 arrivals instead of 50+. */
+export const FIRST_SPAWN_SECONDS = 5;
+export const SPAWN_INTERVAL_MIN_SECONDS = 10;
+export const SPAWN_INTERVAL_MAX_SECONDS = 18;
 export const SHELF_FRONT_Z = -3.1;
 export const SHELF_FRONT_X: readonly number[] = [-7.5, -2.5, 2.5, 7.5];
 export const ENTRANCE = { x: 0, z: 6.8 } as const;
@@ -136,7 +141,9 @@ export function spawnCustomer(
     shelfId: wantedShelf.id,
   });
 
-  const patience = 30 + rng() * 30;
+  // Balance tuning (#8): tighter patience window (25-50s) so a backed-up
+  // queue genuinely risks walk-aways instead of being an idle buffer.
+  const patience = 25 + rng() * 25;
   const customer: Customer = {
     id: nextCustomerId(state),
     phase: 'entering',

@@ -2,7 +2,15 @@ import * as THREE from 'three';
 import { createInitialState, type GameState } from './core/state.js';
 import { carriedCrate, pickUpCrate, placeCrateAtShelf, stockLevel } from './core/inventory.js';
 import { productById } from './core/catalogue.js';
-import { MAX_CUSTOMERS, queuedCustomers, spawnCustomer, tickCustomers } from './core/customers.js';
+import {
+  FIRST_SPAWN_SECONDS,
+  MAX_CUSTOMERS,
+  SPAWN_INTERVAL_MAX_SECONDS,
+  SPAWN_INTERVAL_MIN_SECONDS,
+  queuedCustomers,
+  spawnCustomer,
+  tickCustomers,
+} from './core/customers.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
@@ -78,6 +86,8 @@ const daySummaryNode: HTMLElement = daySummaryEl;
 const gameOverNode: HTMLElement = gameOverEl;
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -132,6 +142,13 @@ function renderHud(): void {
     ['Reputation', `${state.reputation.toFixed(1)} / 5`],
     ['Rent', rentText],
   ];
+  const carried = carriedCrate(state);
+  if (carried) {
+    entries.push([
+      'Carrying',
+      `${productById(carried.productId).name} x${String(carried.quantity)}`,
+    ]);
+  }
   for (const [label, value] of entries) {
     const item = document.createElement('div');
     const name = document.createElement('span');
@@ -276,6 +293,7 @@ function nearestInteractable(): Interactable | null {
 function handleInteract(target: Interactable): void {
   switch (target.kind) {
     case 'computer':
+      toast('Shop computer opened — order stock or change sell prices.');
       orderScreen.open();
       break;
     case 'till':
@@ -361,7 +379,7 @@ window.addEventListener('resize', () => {
 
 const customerRenderer = new CustomerRenderer(scene);
 let spawnTimer = 0;
-let nextSpawnIn = 3;
+let nextSpawnIn = FIRST_SPAWN_SECONDS;
 const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
@@ -404,7 +422,9 @@ function tick(): void {
   spawnTimer += delta;
   if (spawnTimer >= nextSpawnIn) {
     spawnTimer = 0;
-    nextSpawnIn = 8 + Math.random() * 7;
+    nextSpawnIn =
+      SPAWN_INTERVAL_MIN_SECONDS +
+      Math.random() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
     if (!state.bankrupt && state.customers.length < MAX_CUSTOMERS) {
       spawnCustomer(state, Math.random);
     }
@@ -462,3 +482,36 @@ function tick(): void {
 
 refreshAll();
 tick();
+
+/**
+ * E2E seam: only installed when the page is loaded with `?e2e=1` (the
+ * Playwright suite). Exposes live state and a teleport for the player so
+ * tests can reach interactables deterministically; all actions still go
+ * through the real keyboard, pointer-lock and DOM paths.
+ */
+interface TechShopDebug {
+  readonly state: GameState;
+  teleport(x: number, z: number): void;
+  readonly pointerLocked: boolean;
+}
+
+declare global {
+  interface Window {
+    __techshop?: TechShopDebug;
+  }
+}
+
+if (new URLSearchParams(window.location.search).has('e2e')) {
+  window.__techshop = {
+    state,
+    teleport(x: number, z: number): void {
+      keys.clear();
+      camera.position.set(x, 1.6, z);
+      yaw = Math.PI;
+      pitch = 0;
+    },
+    get pointerLocked(): boolean {
+      return document.pointerLockElement === gameCanvas;
+    },
+  };
+}

@@ -73,6 +73,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
     if (!open) return;
     open = false;
     overlay.classList.add('hidden');
+    root.classList.add('hidden');
     deps.onClose();
   }
 
@@ -84,6 +85,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
     open = true;
     render();
     overlay.classList.remove('hidden');
+    root.classList.remove('hidden');
     document.exitPointerLock();
   }
 

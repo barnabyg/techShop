@@ -9,17 +9,19 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
-    "verify": "prettier --check . && eslint . && tsc --noEmit && vitest run && vite build"
+    "verify": "prettier --check . && eslint . && tsc --noEmit && vitest run && vite build && npm run test:e2e"
   },
   "dependencies": {
     "three": "0.182.0"
   },
   "devDependencies": {
     "@eslint/js": "9.39.2",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.10.1",
     "@types/three": "0.182.0",
     "eslint": "9.39.2",

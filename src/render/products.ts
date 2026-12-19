@@ -12,6 +12,14 @@ const MAT_LIGHT = new THREE.MeshStandardMaterial({
   roughness: 0.4,
   metalness: 0.1,
 });
+/** Backlit display: pale screen with a cool emissive glow. */
+const MAT_SCREEN = new THREE.MeshStandardMaterial({
+  color: 0xbfe3f5,
+  emissive: 0x7ec8e8,
+  emissiveIntensity: 0.55,
+  roughness: 0.25,
+  metalness: 0.1,
+});
 
 function box(w: number, h: number, d: number, mat: THREE.Material): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -29,7 +37,9 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       body.scale.set(1, 0.55, 1.4);
       body.position.y = 0.06;
       body.castShadow = true;
-      group.add(body);
+      const wheel = box(0.03, 0.05, 0.02, MAT_DARK);
+      wheel.position.set(0, 0.13, 0.02);
+      group.add(body, wheel);
       break;
     }
     case 'keyboard': {
@@ -43,6 +53,9 @@ export function buildProduct(shape: ProductShape): THREE.Group {
           group.add(key);
         }
       }
+      const spacebar = box(0.2, 0.02, 0.045, MAT_LIGHT);
+      spacebar.position.set(0, 0.045, 0.11);
+      group.add(spacebar);
       break;
     }
     case 'cable': {
@@ -50,7 +63,9 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       coil.rotation.x = Math.PI / 2;
       coil.position.y = 0.03;
       coil.castShadow = true;
-      group.add(coil);
+      const plug = box(0.05, 0.06, 0.09, MAT_LIGHT);
+      plug.position.set(0.12, 0.03, 0);
+      group.add(coil, plug);
       break;
     }
     case 'headset': {
@@ -62,7 +77,9 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       left.position.set(-0.13, 0.08, 0);
       const right = left.clone();
       right.position.x = 0.13;
-      group.add(left, right);
+      const mic = box(0.1, 0.02, 0.02, MAT_DARK);
+      mic.position.set(-0.07, 0.05, 0.05);
+      group.add(left, right, mic);
       break;
     }
     case 'gpu': {
@@ -72,9 +89,11 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 16), MAT);
       fan.position.set(-0.1, 0.075, 0);
       fan.castShadow = true;
+      const fan2 = fan.clone();
+      fan2.position.x = 0.05;
       const bracket = box(0.04, 0.12, 0.18, MAT_LIGHT);
       bracket.position.set(0.23, 0.06, 0);
-      group.add(fan, bracket);
+      group.add(fan, fan2, bracket);
       break;
     }
     case 'cpu': {
@@ -105,7 +124,7 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       screen.position.set(0, 0.15, -0.14);
       screen.rotation.x = -0.15;
       group.add(screen);
-      const display = box(0.36, 0.21, 0.01, MAT_LIGHT);
+      const display = box(0.36, 0.21, 0.01, MAT_SCREEN);
       display.position.set(0, 0.15, -0.125);
       display.rotation.x = -0.15;
       group.add(display);
@@ -115,7 +134,7 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       const body = box(0.11, 0.24, 0.02, MAT_DARK);
       body.position.y = 0.12;
       group.add(body);
-      const screen = box(0.09, 0.2, 0.01, MAT_LIGHT);
+      const screen = box(0.09, 0.2, 0.01, MAT_SCREEN);
       screen.position.set(0, 0.12, 0.012);
       group.add(screen);
       break;
@@ -128,14 +147,16 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       leftPad.position.set(-0.28, 0.025, 0);
       const rightPad = leftPad.clone();
       rightPad.position.x = 0.28;
-      group.add(leftPad, rightPad);
+      const lightStrip = box(0.3, 0.02, 0.02, MAT_SCREEN);
+      lightStrip.position.set(0, 0.095, 0.11);
+      group.add(leftPad, rightPad, lightStrip);
       break;
     }
     case 'monitor': {
       const screen = box(0.48, 0.3, 0.03, MAT_DARK);
       screen.position.y = 0.22;
       group.add(screen);
-      const display = box(0.43, 0.25, 0.01, MAT_LIGHT);
+      const display = box(0.43, 0.25, 0.01, MAT_SCREEN);
       display.position.set(0, 0.22, 0.018);
       group.add(display);
       const stand = box(0.04, 0.12, 0.04, MAT_DARK);
