@@ -1,19 +1,23 @@
 import * as THREE from 'three';
 import type { GameState, ShelfSlot } from '../core/state.js';
 import { productById } from '../core/catalogue.js';
+import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
 
 export interface Interactable {
   readonly id: string;
-  readonly kind: 'computer' | 'till' | 'shelf';
+  readonly kind: 'computer' | 'till' | 'shelf' | 'crate';
   readonly label: string;
   readonly position: THREE.Vector3;
   readonly radius: number;
+  readonly crateId?: string;
 }
 
 export interface ShopBuild {
   readonly scene: THREE.Scene;
   readonly interactables: Interactable[];
+  /** Crate interactables rebuilt by refreshStorage from current storage. */
+  readonly crateInteractables: Interactable[];
   readonly colliders: {
     readonly minX: number;
     readonly maxX: number;
@@ -22,6 +26,8 @@ export interface ShopBuild {
   }[];
   /** Rebuilds product meshes on each shelf board from current stock levels. */
   refreshShelves(state: GameState): void;
+  /** Rebuilds back-room crate meshes and crate interactables from storage. */
+  refreshStorage(state: GameState): void;
 }
 
 const FLOOR = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.9 });
@@ -50,7 +56,7 @@ function box(
   return mesh;
 }
 
-function textSprite(text: string): THREE.Sprite {
+export function textSprite(text: string): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 48;
@@ -67,6 +73,20 @@ function textSprite(text: string): THREE.Sprite {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
   sprite.scale.set(0.9, 0.17, 1);
   return sprite;
+}
+
+const CRATE_MAT = new THREE.MeshStandardMaterial({ color: 0xa67c44, roughness: 0.85 });
+const CRATE_LID_MAT = new THREE.MeshStandardMaterial({ color: 0x8a6536, roughness: 0.85 });
+
+/** A delivery crate for one product, base at local origin, ~0.9 m wide. */
+export function buildCrateVisual(productId: string, quantity: number): THREE.Group {
+  const group = new THREE.Group();
+  group.add(box(0.9, 0.65, 0.9, CRATE_MAT, 0, 0.33, 0));
+  group.add(box(0.96, 0.08, 0.96, CRATE_LID_MAT, 0, 0.68, 0));
+  const label = textSprite(`${productById(productId).name} x${String(quantity)}`);
+  label.position.set(0, 1.02, 0);
+  group.add(label);
+  return group;
 }
 
 /** Shop floor x: -10..10, z: -7..7. Back room is z > 3.5, entered via a central doorway. */
@@ -129,7 +149,11 @@ export function buildShop(state: GameState): ShopBuild {
     { minX: 1, maxX: 10, minZ: 3.35, maxZ: 3.65 },
   ];
 
-  const shelfBoards: { group: THREE.Group; slot: ShelfSlot }[] = [];
+  const shelfBoards: {
+    group: THREE.Group;
+    slot: ShelfSlot;
+    statusMat: THREE.MeshStandardMaterial;
+  }[] = [];
   state.shelves.forEach((slot, index) => {
     const x = SHELF_X[index] ?? 0;
     const z = SHELF_Z;
@@ -141,10 +165,12 @@ export function buildShop(state: GameState): ShopBuild {
     const board = new THREE.Group();
     board.position.set(x, 1.23, z + 0.05);
     scene.add(board);
+    const statusMat = new THREE.MeshStandardMaterial({ emissive: 0x000000 });
+    scene.add(box(1.2, 0.09, 0.04, statusMat, x, 1.98, z + 0.42)); // stock-level cue
     const label = textSprite(productById(slot.productId).name);
     label.position.set(x, 2.15, z + 0.4);
     scene.add(label);
-    shelfBoards.push({ group: board, slot });
+    shelfBoards.push({ group: board, slot, statusMat });
     interactables.push({
       id: `shelf:${slot.id}`,
       kind: 'shelf',
@@ -210,7 +236,7 @@ export function buildShop(state: GameState): ShopBuild {
   colliders.push({ minX: 6.9, maxX: 9.5, minZ: 1.3, maxZ: 2.3 });
 
   function refreshShelves(current: GameState): void {
-    for (const { group, slot } of shelfBoards) {
+    for (const { group, slot, statusMat } of shelfBoards) {
       const live = current.shelves.find((entry) => entry.id === slot.id);
       while (group.children.length > 0) {
         const child = group.children.pop();
@@ -222,9 +248,50 @@ export function buildShop(state: GameState): ShopBuild {
         item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
         group.add(item);
       }
+      const level = stockLevel(count, live?.capacity ?? slot.capacity);
+      // Red = empty, amber = low, grey = partial, green = full.
+      statusMat.color.setHex(
+        level === 'empty'
+          ? 0xd33a2c
+          : level === 'low'
+            ? 0xe8a013
+            : level === 'full'
+              ? 0x2fa84f
+              : 0xb9c0c9,
+      );
+      statusMat.emissive.setHex(statusMat.color.getHex());
+      statusMat.emissiveIntensity = level === 'partial' ? 0.1 : 0.7;
     }
   }
   refreshShelves(state);
 
-  return { scene, interactables, colliders, refreshShelves };
+  const storageGroup = new THREE.Group();
+  scene.add(storageGroup);
+  const crateInteractables: Interactable[] = [];
+  function refreshStorage(current: GameState): void {
+    while (storageGroup.children.length > 0) {
+      const child = storageGroup.children.pop();
+      if (child) storageGroup.remove(child);
+    }
+    crateInteractables.length = 0;
+    current.storage.forEach((crate, index) => {
+      const x = -8 + (index % 6) * 1.6;
+      const z = 5.3 + Math.floor(index / 6) * 1.15;
+      const visual = buildCrateVisual(crate.productId, crate.quantity);
+      visual.position.set(x, 0, z);
+      if (current.carriedCrateId === crate.id) visual.visible = false;
+      storageGroup.add(visual);
+      crateInteractables.push({
+        id: `crate:${crate.id}`,
+        kind: 'crate',
+        label: `Crate — ${productById(crate.productId).name} x${String(crate.quantity)}`,
+        position: new THREE.Vector3(x, 0.7, z),
+        radius: 1.9,
+        crateId: crate.id,
+      });
+    });
+  }
+  refreshStorage(state);
+
+  return { scene, interactables, crateInteractables, colliders, refreshShelves, refreshStorage };
 }

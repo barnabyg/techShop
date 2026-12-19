@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { createInitialState, type GameState } from './core/state.js';
-import { buildShop, type Interactable } from './render/shop.js';
+import { carriedCrate, pickUpCrate, placeCrateAtShelf, stockLevel } from './core/inventory.js';
+import { productById } from './core/catalogue.js';
+import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
+import { createOrderScreen } from './ui/orderScreen.js';
 import './style.css';
 
 const state: GameState = createInitialState();
@@ -9,7 +12,15 @@ const hud = document.getElementById('hud');
 const promptEl = document.getElementById('prompt');
 const captureEl = document.getElementById('capture');
 const toastEl = document.getElementById('toast');
-if (!(canvas instanceof HTMLCanvasElement) || !hud || !promptEl || !captureEl || !toastEl) {
+const orderScreenEl = document.getElementById('order-screen');
+if (
+  !(canvas instanceof HTMLCanvasElement) ||
+  !hud ||
+  !promptEl ||
+  !captureEl ||
+  !toastEl ||
+  !orderScreenEl
+) {
   throw new Error('Missing required DOM elements');
 }
 const gameCanvas: HTMLCanvasElement = canvas;
@@ -17,6 +28,7 @@ const hudEl: HTMLElement = hud;
 const promptNode: HTMLElement = promptEl;
 const captureNode: HTMLElement = captureEl;
 const toastNode: HTMLElement = toastEl;
+const orderRoot: HTMLElement = orderScreenEl;
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -30,6 +42,38 @@ let pitch = 0;
 
 const built = buildShop(state);
 const scene = built.scene;
+scene.add(camera);
+
+const carriedGroup = new THREE.Group();
+carriedGroup.position.set(0.38, -0.34, -0.62);
+carriedGroup.rotation.set(-0.1, -0.15, 0);
+carriedGroup.visible = false;
+camera.add(carriedGroup);
+let carriedKey: string | null = null;
+
+function syncCarriedVisual(): void {
+  const crate = carriedCrate(state);
+  const key = crate ? `${crate.id}:${String(crate.quantity)}` : null;
+  if (key === carriedKey) return;
+  carriedKey = key;
+  while (carriedGroup.children.length > 0) {
+    const child = carriedGroup.children.pop();
+    if (child) carriedGroup.remove(child);
+  }
+  if (!crate) {
+    carriedGroup.visible = false;
+    return;
+  }
+  carriedGroup.add(buildCrateVisual(crate.productId, crate.quantity));
+  carriedGroup.visible = true;
+}
+
+function refreshAll(): void {
+  built.refreshShelves(state);
+  built.refreshStorage(state);
+  syncCarriedVisual();
+  renderHud();
+}
 
 function renderHud(): void {
   hudEl.textContent = '';
@@ -60,10 +104,21 @@ function toast(message: string): void {
   }, 2500);
 }
 
+const orderScreen = createOrderScreen(orderRoot, {
+  state,
+  onStateChanged: () => {
+    refreshAll();
+  },
+  onClose: () => {
+    void gameCanvas.requestPointerLock();
+  },
+  toast,
+});
+
 function nearestInteractable(): Interactable | null {
   let best: Interactable | null = null;
   let bestDistance = Infinity;
-  for (const target of built.interactables) {
+  for (const target of [...built.interactables, ...built.crateInteractables]) {
     const distance = camera.position.distanceTo(target.position);
     if (distance <= target.radius && distance < bestDistance) {
       best = target;
@@ -74,18 +129,55 @@ function nearestInteractable(): Interactable | null {
 }
 
 function handleInteract(target: Interactable): void {
-  // Ordering (#3) and checkout (#5) wire their screens in later tickets.
-  // The spike gives every interactable a consistent, visible response.
   switch (target.kind) {
     case 'computer':
-      toast('Shop computer — ordering screen arrives with the next stage.');
+      orderScreen.open();
       break;
     case 'till':
       toast('Till — checkout arrives with a later stage.');
       break;
-    case 'shelf':
-      toast(`${target.label}: empty. Stock it from the back room.`);
+    case 'shelf': {
+      const slot = state.shelves.find((entry) => `shelf:${entry.id}` === target.id);
+      const crate = carriedCrate(state);
+      if (!slot || !crate) {
+        const level = slot ? stockLevel(slot.stock, slot.capacity) : 'empty';
+        toast(
+          `${target.label}: ${level} (${slot ? String(slot.stock) : '0'}/${slot ? String(slot.capacity) : '?'})`,
+        );
+        break;
+      }
+      const result = placeCrateAtShelf(state, slot.id);
+      if (!result.ok) {
+        toast(result.reason);
+        break;
+      }
+      toast(
+        result.value.remainingInCrate > 0
+          ? `Restocked ${String(result.value.moved)} ${productById(crate.productId).name}(s); ${String(result.value.remainingInCrate)} left in the crate.`
+          : `Restocked ${String(result.value.moved)} ${productById(crate.productId).name}(s). Crate emptied.`,
+      );
+      refreshAll();
       break;
+    }
+    case 'crate': {
+      if (target.crateId === undefined) {
+        toast('That crate cannot be picked up.');
+        break;
+      }
+      const result = pickUpCrate(state, target.crateId);
+      if (!result.ok) {
+        toast(result.reason);
+        break;
+      }
+      const crate = carriedCrate(state);
+      toast(
+        crate
+          ? `Carrying ${productById(crate.productId).name} x${String(crate.quantity)}.`
+          : 'Crate picked up.',
+      );
+      refreshAll();
+      break;
+    }
   }
 }
 
@@ -167,5 +259,5 @@ function tick(): void {
   renderer.render(scene, camera);
 }
 
-renderHud();
+refreshAll();
 tick();
