@@ -8,6 +8,11 @@ const MAT_DARK = new THREE.MeshStandardMaterial({
   roughness: 0.6,
   metalness: 0.2,
 });
+const MAT_LIGHT = new THREE.MeshStandardMaterial({
+  color: 0xd8dde2,
+  roughness: 0.4,
+  metalness: 0.1,
+});
 /** Backlit display: pale screen with a cool emissive glow. */
 const MAT_SCREEN = new THREE.MeshStandardMaterial({
   color: 0xbfe3f5,
