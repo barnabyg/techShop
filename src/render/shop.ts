@@ -5,9 +5,10 @@ import {
   type GameState,
   type ShelfSlot,
 } from '../core/state.js';
-import { productById } from '../core/catalogue.js';
+import { TIERS, productById, type Product, type Tier } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
+import { createScreenUiMaterial } from './screenUi.js';
 import {
   BACK_ROOM_FLOOR_MAT,
   BOARD_MAT,
@@ -82,6 +83,70 @@ export function textSprite(text: string): THREE.Sprite {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
   sprite.scale.set(0.9, 0.17, 1);
   return sprite;
+}
+
+/** Tier-colour encoding, shared by the header rule and the back-panel stripe. */
+const TIER_COLOURS: Record<Tier, number> = {
+  1: 0x2fa84f,
+  2: 0x2f7fd6,
+  3: 0xe8a013,
+  4: 0x9b59b6,
+};
+
+/**
+ * Shelf header: product name on one line, current price and tier on the
+ * second. A fresh material/texture per call, so refreshShelves can swap
+ * it in on price changes and dispose the previous one.
+ */
+function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#22262b';
+  ctx.fillRect(0, 0, 1024, 160);
+  ctx.fillStyle = `#${TIER_COLOURS[product.tier].toString(16).padStart(6, '0')}`;
+  ctx.fillRect(0, 148, 1024, 12);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f5f2ea';
+  let fontSize = 64;
+  ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  while (ctx.measureText(product.name).width > 960 && fontSize > 32) {
+    fontSize -= 4;
+    ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  }
+  ctx.fillText(product.name, 512, 58);
+  const tierLabel = TIERS.find((entry) => entry.tier === product.tier)?.label ?? '';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.fillText(`£${price.toFixed(2)}  ·  Tier ${String(product.tier)} — ${tierLabel}`, 512, 118);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
+}
+
+/** Fascia banner: the shop name in large letters above the shopfront window. */
+function fasciaMaterial(): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 100;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#173a4d';
+  ctx.fillRect(0, 0, 1200, 100);
+  ctx.fillStyle = '#e8a013';
+  ctx.fillRect(0, 88, 1200, 12);
+  ctx.fillStyle = '#f5f2ea';
+  ctx.font = 'bold 68px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TECH SHOP', 600, 46);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
 }
 
 /**
@@ -236,6 +301,66 @@ export function buildShop(state: GameState): ShopBuild {
   // Partition with doorway gap |x| < 1.
   scene.add(box(9, 3.5, 0.3, WALL_MAT, -5.5, 1.75, 3.5));
   scene.add(box(9, 3.5, 0.3, WALL_MAT, 5.5, 1.75, 3.5));
+  // Door frame: posts flush with the wall ends and a lintel across the top.
+  scene.add(box(0.14, 2.4, 0.36, SHELF_MAT, -1.0, 1.2, 3.5));
+  scene.add(box(0.14, 2.4, 0.36, SHELF_MAT, 1.0, 1.2, 3.5));
+  scene.add(box(2.14, 0.15, 0.36, SHELF_MAT, 0, 2.475, 3.5));
+  // Solid door panel hinged at the west post, ajar (~35°) into the back room.
+  const doorGroup = new THREE.Group();
+  doorGroup.position.set(-0.93, 0, 3.5);
+  doorGroup.rotation.y = (-Math.PI / 180) * 35;
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x6b4f33, roughness: 0.7 });
+  const doorPanel = box(1.86, 2.4, 0.05, doorMat, 0.93, 1.2, 0);
+  doorGroup.add(doorPanel);
+  doorGroup.add(box(0.05, 0.05, 0.05, HOUSING_MAT, 1.72, 1.05, 0.05));
+  scene.add(doorGroup);
+
+  // Shopfront window on the north wall interior face (z = -6.9), proud of
+  // the wall, with a display ledge flush against it (z -7.1..-6.9).
+  const frameMat = HOUSING_MAT;
+  scene.add(box(4.2, 0.12, 0.08, frameMat, 0, 2.76, -6.88)); // top rail
+  scene.add(box(4.2, 0.12, 0.08, frameMat, 0, 0.9, -6.88)); // bottom rail
+  scene.add(box(0.12, 1.86, 0.08, frameMat, -2.04, 1.83, -6.88));
+  scene.add(box(0.12, 1.86, 0.08, frameMat, 2.04, 1.83, -6.88));
+  scene.add(box(0.08, 1.74, 0.06, frameMat, 0, 1.83, -6.87)); // centre mullion
+  scene.add(box(3.96, 0.08, 0.06, frameMat, 0, 1.83, -6.87));
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbfe3f5,
+    transparent: true,
+    opacity: 0.25,
+    roughness: 0.1,
+    metalness: 0.3,
+    depthWrite: false,
+  });
+  scene.add(box(3.96, 1.74, 0.02, glassMat, 0, 1.83, -6.89));
+  scene.add(box(4.2, 0.08, 0.2, BOARD_MAT, 0, 0.86, -7.0)); // display ledge
+  const heroLaptop = buildProduct('laptop');
+  heroLaptop.position.set(-1.3, 0.9, -6.88);
+  scene.add(heroLaptop);
+  const heroMonitor = buildProduct('monitor');
+  heroMonitor.position.set(0, 0.9, -6.95);
+  scene.add(heroMonitor);
+  const heroConsole = buildProduct('console');
+  heroConsole.position.set(1.3, 0.9, -6.92);
+  scene.add(heroConsole);
+
+  // Fascia signage above the window.
+  const fascia = new THREE.Mesh(cachedPlaneGeometry(6, 0.5), fasciaMaterial());
+  fascia.position.set(0, 3.15, -6.88);
+  fascia.receiveShadow = true;
+  scene.add(fascia);
+
+  // Back-room racks flush against the side walls, clear of the crate grid
+  // (x -8..0, z 5.3..6.45) and the doorway. Depth 0.35, height 2.2, 3 shelves.
+  for (const rackX of [-9.825, 9.825]) {
+    const wallSide = rackX < 0 ? -1 : 1;
+    scene.add(box(0.04, 2.2, 2.6, SHELF_MAT, rackX + wallSide * 0.155, 1.1, 5.5));
+    scene.add(box(0.35, 2.2, 0.06, SHELF_MAT, rackX, 1.1, 4.23));
+    scene.add(box(0.35, 2.2, 0.06, SHELF_MAT, rackX, 1.1, 6.77));
+    for (const shelfY of [0.4, 1.1, 1.8]) {
+      scene.add(box(0.35, 0.05, 2.6, BOARD_MAT, rackX, shelfY, 5.5));
+    }
+  }
 
   const interactables: Interactable[] = [];
   const colliders: ShopBuild['colliders'] = [
@@ -248,26 +373,48 @@ export function buildShop(state: GameState): ShopBuild {
   ];
 
   const shelfBoards: {
-    group: THREE.Group;
+    upperGroup: THREE.Group;
+    lowerGroup: THREE.Group;
     slot: ShelfSlot;
     statusMat: THREE.MeshStandardMaterial;
+    header: THREE.Mesh;
   }[] = [];
   state.shelves.forEach((slot, index) => {
     const { x, z } = shelfPosition(index);
+    const product = productById(slot.productId);
     scene.add(box(2.4, 1.9, 0.08, SHELF_MAT, x, 0.95, z - 0.3)); // back panel
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x - 1.16, 0.95, z)); // side posts
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x + 1.16, 0.95, z));
     scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 1.2, z)); // upper board
     scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 0.55, z)); // lower board
-    const board = new THREE.Group();
-    board.position.set(x, 1.23, z + 0.05);
-    scene.add(board);
+    // End caps capping each board end.
+    for (const boardTop of [1.23, 0.58]) {
+      for (const endX of [x - 1.2, x + 1.2]) {
+        scene.add(box(0.06, 0.28, 0.7, SHELF_MAT, endX, boardTop + 0.14, z));
+      }
+    }
+    // Tier-colour stripe on the back panel, above the upper board.
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: TIER_COLOURS[product.tier],
+      roughness: 0.6,
+    });
+    scene.add(box(2.4, 0.09, 0.03, stripeMat, x, 1.85, z - 0.245));
+    const upperGroup = new THREE.Group();
+    upperGroup.position.set(x, 1.23, z + 0.05);
+    scene.add(upperGroup);
+    const lowerGroup = new THREE.Group();
+    lowerGroup.position.set(x, 0.58, z + 0.05);
+    scene.add(lowerGroup);
     const statusMat = new THREE.MeshStandardMaterial({ emissive: 0x000000 });
     scene.add(box(1.2, 0.09, 0.04, statusMat, x, 1.98, z + 0.42)); // stock-level cue
-    const label = textSprite(productById(slot.productId).name);
-    label.position.set(x, 2.15, z + 0.4);
-    scene.add(label);
-    shelfBoards.push({ group: board, slot, statusMat });
+    const header = new THREE.Mesh(
+      cachedPlaneGeometry(2.2, 0.34),
+      shelfHeaderMaterial(product, state.prices[product.id] ?? product.defaultSellPrice),
+    );
+    header.position.set(x, 2.25, z + 0.42);
+    header.receiveShadow = true;
+    scene.add(header);
+    shelfBoards.push({ upperGroup, lowerGroup, slot, statusMat, header });
     interactables.push({
       id: `shelf:${slot.id}`,
       kind: 'shelf',
@@ -278,19 +425,52 @@ export function buildShop(state: GameState): ShopBuild {
     colliders.push({ minX: x - 1.2, maxX: x + 1.2, minZ: z - 0.35, maxZ: z + 0.35 });
   });
 
-  // Till counter (south-west of the shop floor).
+  const furnitureDark = new THREE.MeshStandardMaterial({
+    color: 0x22262b,
+    roughness: 0.55,
+    metalness: 0.25,
+  });
+  const furnitureLight = new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.5 });
+  const furnitureMetal = new THREE.MeshStandardMaterial({
+    color: 0xb8bec6,
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5f2ea, roughness: 0.95 });
+
+  // Till counter (south-west of the shop floor). Top at y = 1.05.
   scene.add(box(2.6, 1.05, 1.0, COUNTER_MAT, -8.2, 0.53, 1.8));
+  // Cash drawer at the west end, with a handle bar on its front edge.
+  scene.add(box(0.55, 0.08, 0.65, furnitureDark, -8.85, 1.09, 1.8));
+  scene.add(box(0.3, 0.025, 0.025, furnitureMetal, -8.85, 1.14, 2.14));
+  // Checkout display on a stand, facing south.
+  scene.add(box(0.34, 0.02, 0.24, furnitureDark, -7.9, 1.06, 1.75));
+  scene.add(box(0.06, 0.18, 0.04, furnitureDark, -7.9, 1.15, 1.78));
+  const tillBezel = box(0.62, 0.42, 0.05, furnitureDark, -7.9, 1.4, 1.78);
+  tillBezel.rotation.x = -0.2;
+  scene.add(tillBezel);
   const tillScreen = box(
-    0.5,
-    0.35,
-    0.08,
-    new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x3a8fc2, emissiveIntensity: 0.8 }),
-    -8.2,
-    1.25,
-    1.8,
+    0.54,
+    0.34,
+    0.02,
+    createScreenUiMaterial({ hue: 145, seed: 7, orientation: 'landscape', layout: 'desktop' }),
+    -7.9,
+    1.4,
+    1.82,
   );
-  tillScreen.rotation.x = -0.3;
+  tillScreen.rotation.x = -0.2;
   scene.add(tillScreen);
+  // Receipt printer with a paper slot and a strip trailing over the top.
+  scene.add(box(0.42, 0.14, 0.36, furnitureLight, -7.1, 1.12, 1.8));
+  scene.add(box(0.36, 0.015, 0.04, furnitureDark, -7.1, 1.2, 1.78));
+  scene.add(box(0.28, 0.005, 0.25, paperMat, -7.1, 1.195, 1.62));
+  // Card reader: small tilted body with a dark keypad face, south-east corner.
+  const cardReader = new THREE.Group();
+  cardReader.position.set(-7.45, 1.07, 2.05);
+  cardReader.rotation.x = 0.35;
+  cardReader.add(box(0.12, 0.03, 0.18, furnitureDark, 0, 0, 0));
+  cardReader.add(box(0.09, 0.012, 0.13, furnitureMetal, 0, 0.018, 0));
+  scene.add(cardReader);
   interactables.push({
     id: 'till',
     kind: 'till',
@@ -300,29 +480,48 @@ export function buildShop(state: GameState): ShopBuild {
   });
   colliders.push({ minX: -9.5, maxX: -6.9, minZ: 1.3, maxZ: 2.3 });
 
-  // Shop computer desk (south-east of the shop floor).
+  // Shop computer desk (south-east of the shop floor). Top at y = 0.75.
   scene.add(box(2.6, 0.75, 1.0, COUNTER_MAT, 8.2, 0.38, 1.8));
-  const monitor = box(
-    0.8,
-    0.5,
-    0.06,
-    new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x3a8fc2, emissiveIntensity: 0.8 }),
+  // Monitor on a stand (base, neck, bezel and screen), facing south.
+  scene.add(box(0.36, 0.025, 0.26, furnitureDark, 8.2, 0.765, 1.6));
+  scene.add(box(0.06, 0.22, 0.05, furnitureDark, 8.2, 0.89, 1.65));
+  const monitorBezel = box(0.9, 0.55, 0.05, furnitureDark, 8.2, 1.22, 1.68);
+  monitorBezel.rotation.x = -0.12;
+  scene.add(monitorBezel);
+  const monitorScreen = box(
+    0.82,
+    0.47,
+    0.02,
+    createScreenUiMaterial({ hue: 215, seed: 11, orientation: 'landscape', layout: 'desktop' }),
     8.2,
-    1.25,
-    1.9,
+    1.22,
+    1.71,
   );
-  monitor.rotation.x = -0.15;
-  scene.add(monitor);
-  const deskKeyboard = box(
-    0.45,
-    0.03,
-    0.16,
-    new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 0.6 }),
-    8.2,
-    0.78,
-    2.05,
-  );
-  scene.add(deskKeyboard);
+  monitorScreen.rotation.x = -0.12;
+  scene.add(monitorScreen);
+  // Keyboard: base, 3 rows of 9 keycaps and a spacebar.
+  scene.add(box(0.62, 0.03, 0.26, furnitureDark, 8.05, 0.765, 2.0));
+  const keyAccent = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.45 });
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 9; col++) {
+      scene.add(
+        box(
+          0.055,
+          0.02,
+          0.05,
+          row === 0 && col === 0 ? keyAccent : furnitureLight,
+          8.05 + (col - 4) * 0.065,
+          0.79,
+          1.9 + row * 0.06,
+        ),
+      );
+    }
+  }
+  scene.add(box(0.3, 0.02, 0.055, furnitureMetal, 8.05, 0.79, 2.09));
+  // Mouse beside the keyboard: two-tone top and a scroll-wheel nub.
+  scene.add(box(0.09, 0.05, 0.15, furnitureLight, 8.75, 0.78, 2.0));
+  scene.add(box(0.09, 0.02, 0.07, furnitureDark, 8.75, 0.815, 1.97));
+  scene.add(box(0.02, 0.02, 0.035, furnitureMetal, 8.75, 0.82, 1.97));
   interactables.push({
     id: 'computer',
     kind: 'computer',
@@ -333,15 +532,35 @@ export function buildShop(state: GameState): ShopBuild {
   colliders.push({ minX: 6.9, maxX: 9.5, minZ: 1.3, maxZ: 2.3 });
 
   function refreshShelves(current: GameState): void {
-    for (const { group, slot, statusMat } of shelfBoards) {
+    for (const { upperGroup, lowerGroup, slot, statusMat, header } of shelfBoards) {
       const live = current.shelves.find((entry) => entry.id === slot.id);
-      disposeGroupContents(group);
+      disposeGroupContents(upperGroup);
+      disposeGroupContents(lowerGroup);
       const count = live?.stock ?? 0;
-      for (let i = 0; i < count; i++) {
-        const item = buildProduct(productById(slot.productId).shape);
+      // Upper board gets the ceil half, lower the floor half (8 -> 4 + 4),
+      // each in a 4-column grid.
+      const upperCount = Math.ceil(count / 2);
+      const lowerCount = count - upperCount;
+      const product = productById(slot.productId);
+      for (let i = 0; i < upperCount; i++) {
+        const item = buildProduct(product.shape);
         item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
-        group.add(item);
+        upperGroup.add(item);
       }
+      for (let i = 0; i < lowerCount; i++) {
+        const item = buildProduct(product.shape);
+        item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
+        lowerGroup.add(item);
+      }
+      // Redraw the header so a price change shows without rebuilding the shop.
+      const oldMaterial = header.material as THREE.MeshStandardMaterial;
+      const newMaterial = shelfHeaderMaterial(
+        product,
+        current.prices[product.id] ?? product.defaultSellPrice,
+      );
+      if (oldMaterial.map) oldMaterial.map.dispose();
+      oldMaterial.dispose();
+      header.material = newMaterial;
       const level = stockLevel(count, live?.capacity ?? slot.capacity);
       // Red = empty, amber = low, grey = partial, green = full.
       statusMat.color.setHex(
