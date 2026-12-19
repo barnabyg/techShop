@@ -65,6 +65,86 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       group.add(left, right);
       break;
     }
+    case 'gpu': {
+      const board = box(0.5, 0.06, 0.18, MAT_DARK);
+      board.position.y = 0.03;
+      group.add(board);
+      const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 16), MAT);
+      fan.position.set(-0.1, 0.075, 0);
+      fan.castShadow = true;
+      const bracket = box(0.04, 0.12, 0.18, MAT_LIGHT);
+      bracket.position.set(0.23, 0.06, 0);
+      group.add(fan, bracket);
+      break;
+    }
+    case 'cpu': {
+      const chip = box(0.16, 0.05, 0.16, MAT_LIGHT);
+      chip.position.y = 0.025;
+      group.add(chip);
+      const top = box(0.11, 0.03, 0.11, MAT_DARK);
+      top.position.y = 0.065;
+      group.add(top);
+      break;
+    }
+    case 'ram': {
+      const stick = box(0.42, 0.03, 0.07, MAT_DARK);
+      stick.position.y = 0.015;
+      group.add(stick);
+      for (let i = 0; i < 5; i++) {
+        const cell = box(0.06, 0.05, 0.06, MAT);
+        cell.position.set(-0.16 + i * 0.08, 0.04, 0);
+        group.add(cell);
+      }
+      break;
+    }
+    case 'laptop': {
+      const base = box(0.42, 0.03, 0.3, MAT_DARK);
+      base.position.y = 0.015;
+      group.add(base);
+      const screen = box(0.42, 0.27, 0.02, MAT_DARK);
+      screen.position.set(0, 0.15, -0.14);
+      screen.rotation.x = -0.15;
+      group.add(screen);
+      const display = box(0.36, 0.21, 0.01, MAT_LIGHT);
+      display.position.set(0, 0.15, -0.125);
+      display.rotation.x = -0.15;
+      group.add(display);
+      break;
+    }
+    case 'phone': {
+      const body = box(0.11, 0.24, 0.02, MAT_DARK);
+      body.position.y = 0.12;
+      group.add(body);
+      const screen = box(0.09, 0.2, 0.01, MAT_LIGHT);
+      screen.position.set(0, 0.12, 0.012);
+      group.add(screen);
+      break;
+    }
+    case 'console': {
+      const body = box(0.42, 0.09, 0.2, MAT_DARK);
+      body.position.y = 0.045;
+      group.add(body);
+      const leftPad = box(0.08, 0.05, 0.14, MAT);
+      leftPad.position.set(-0.28, 0.025, 0);
+      const rightPad = leftPad.clone();
+      rightPad.position.x = 0.28;
+      group.add(leftPad, rightPad);
+      break;
+    }
+    case 'monitor': {
+      const screen = box(0.48, 0.3, 0.03, MAT_DARK);
+      screen.position.y = 0.22;
+      group.add(screen);
+      const display = box(0.43, 0.25, 0.01, MAT_LIGHT);
+      display.position.set(0, 0.22, 0.018);
+      group.add(display);
+      const stand = box(0.04, 0.12, 0.04, MAT_DARK);
+      stand.position.y = 0.06;
+      const base = box(0.18, 0.02, 0.12, MAT_DARK);
+      base.position.y = 0.01;
+      group.add(stand, base);
+      break;
+    }
   }
   return group;
 }

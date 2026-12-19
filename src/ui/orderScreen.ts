@@ -1,4 +1,4 @@
-import { CATALOGUE, TIERS, type Product } from '../core/catalogue.js';
+import { CATALOGUE, TIERS, isTierUnlocked, type Product } from '../core/catalogue.js';
 import { placeOrder, setSellPrice } from '../core/inventory.js';
 import type { GameState } from '../core/state.js';
 
@@ -51,8 +51,8 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     messageEl.dataset.kind = kind;
   }
 
-  function buildProductRow(product: Product): HTMLElement {
-    const row = element('div', 'order-row');
+  function buildProductRow(product: Product, locked: boolean): HTMLElement {
+    const row = element('div', locked ? 'order-row order-row--locked' : 'order-row');
     row.append(element('span', 'order-name', product.name));
     row.append(element('span', 'order-cost', `Wholesale ${money(product.wholesaleCost)}`));
     row.append(element('span', 'order-default', `Default ${money(product.defaultSellPrice)}`));
@@ -68,8 +68,13 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     qtyInput.step = '1';
     qtyInput.setAttribute('aria-label', `${product.name} quantity`);
     qtyInput.value = '1';
+    if (locked) {
+      priceInput.disabled = true;
+      qtyInput.disabled = true;
+    }
     const orderButton = element('button', 'order-place', 'Order');
     orderButton.type = 'button';
+    orderButton.disabled = locked;
 
     function syncPriceAndMargin(): void {
       const current = deps.state.prices[product.id] ?? product.defaultSellPrice;
@@ -88,6 +93,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
       syncPriceAndMargin();
       setMessage(`Sell price for ${product.name} set to ${money(parsed)}.`, 'success');
       deps.onStateChanged();
+      refresh();
     });
 
     orderButton.addEventListener('click', () => {
@@ -132,20 +138,24 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     for (const tier of TIERS) {
       const section = element('section', 'order-tier');
       section.append(element('h3', undefined, `Tier ${String(tier.tier)} — ${tier.label}`));
+      const locked = !isTierUnlocked(deps.state, tier.tier);
       const products = CATALOGUE.filter((product) => product.tier === tier.tier);
-      if (products.length === 0) {
+      if (locked) {
         const unlock = tier.unlock;
+        section.classList.add('order-tier--locked');
         section.append(
           element(
             'p',
             'order-locked',
             unlock
               ? `Locked — requires £${String(unlock.cash)} cash and ${String(unlock.reputation)} reputation.`
-              : 'No products in this tier yet.',
+              : 'Locked.',
           ),
         );
+      } else if (products.length === 0) {
+        section.append(element('p', 'order-locked', 'No products in this tier yet.'));
       }
-      for (const product of products) section.append(buildProductRow(product));
+      for (const product of products) section.append(buildProductRow(product, locked));
       body.append(section);
     }
   }

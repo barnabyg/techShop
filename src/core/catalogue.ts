@@ -1,7 +1,18 @@
 export type Tier = 1 | 2 | 3 | 4;
 
 /** Recognisable product silhouette used when rendering a stocked shelf. */
-export type ProductShape = 'mouse' | 'keyboard' | 'cable' | 'headset';
+export type ProductShape =
+  | 'mouse'
+  | 'keyboard'
+  | 'cable'
+  | 'headset'
+  | 'gpu'
+  | 'cpu'
+  | 'ram'
+  | 'laptop'
+  | 'phone'
+  | 'console'
+  | 'monitor';
 
 export interface Product {
   readonly id: string;
@@ -59,7 +70,84 @@ export const CATALOGUE: readonly Product[] = [
     defaultSellPrice: 48,
     shape: 'headset',
   },
+  {
+    id: 'gpu',
+    name: 'Graphics Card',
+    tier: 2,
+    wholesaleCost: 180,
+    defaultSellPrice: 340,
+    shape: 'gpu',
+  },
+  {
+    id: 'cpu',
+    name: 'Desktop CPU',
+    tier: 2,
+    wholesaleCost: 120,
+    defaultSellPrice: 220,
+    shape: 'cpu',
+  },
+  {
+    id: 'ram',
+    name: 'Memory Kit',
+    tier: 2,
+    wholesaleCost: 45,
+    defaultSellPrice: 85,
+    shape: 'ram',
+  },
+  {
+    id: 'laptop',
+    name: 'Laptop',
+    tier: 3,
+    wholesaleCost: 900,
+    defaultSellPrice: 1650,
+    shape: 'laptop',
+  },
+  {
+    id: 'phone',
+    name: 'Smartphone',
+    tier: 3,
+    wholesaleCost: 450,
+    defaultSellPrice: 830,
+    shape: 'phone',
+  },
+  {
+    id: 'console',
+    name: 'Games Console',
+    tier: 4,
+    wholesaleCost: 500,
+    defaultSellPrice: 1400,
+    shape: 'console',
+  },
+  {
+    id: 'monitor',
+    name: 'High-End Monitor',
+    tier: 4,
+    wholesaleCost: 550,
+    defaultSellPrice: 1450,
+    shape: 'monitor',
+  },
 ];
+
+/** The cash/reputation pair tier unlocks are judged on. */
+export interface TierUnlockState {
+  readonly cash: number;
+  readonly reputation: number;
+}
+
+/**
+ * Tier 1 is always unlocked. Higher tiers need BOTH the cash and the
+ * reputation threshold from TIERS. Lives here (not in day.ts) so
+ * customers.ts and day.ts can both import it without a cycle.
+ */
+export function isTierUnlocked(state: TierUnlockState, tier: Tier): boolean {
+  const info = TIERS.find((entry) => entry.tier === tier);
+  if (!info || info.unlock === null) return true;
+  return state.cash >= info.unlock.cash && state.reputation >= info.unlock.reputation;
+}
+
+export function unlockedTiers(state: TierUnlockState): Tier[] {
+  return TIERS.filter((entry) => isTierUnlocked(state, entry.tier)).map((entry) => entry.tier);
+}
 
 export function productById(id: string): Product {
   const product = CATALOGUE.find((entry) => entry.id === id);

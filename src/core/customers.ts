@@ -1,4 +1,4 @@
-import { CATALOGUE, productById } from './catalogue.js';
+import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
 import type { GameState, ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -96,15 +96,18 @@ export function spawnCustomer(
   rng: RandomSource,
   wantedProductId?: string,
 ): Customer {
-  let wantedIndex: number;
+  let wanted: (typeof CATALOGUE)[number];
   if (wantedProductId !== undefined) {
-    wantedIndex = CATALOGUE.findIndex((product) => product.id === wantedProductId);
-    if (wantedIndex === -1) throw new Error(`Unknown product: ${wantedProductId}`);
+    const explicit = CATALOGUE.find((product) => product.id === wantedProductId);
+    if (!explicit) throw new Error(`Unknown product: ${wantedProductId}`);
+    wanted = explicit;
   } else {
-    wantedIndex = Math.floor(rng() * CATALOGUE.length);
+    // Random spawns only want products from unlocked tiers.
+    const available = CATALOGUE.filter((product) => isTierUnlocked(state, product.tier));
+    const picked = available[Math.floor(rng() * available.length)];
+    if (!picked) throw new Error('Catalogue is empty');
+    wanted = picked;
   }
-  const wanted = CATALOGUE[wantedIndex];
-  if (!wanted) throw new Error('Catalogue is empty');
   const wantedShelf = state.shelves.find((slot) => slot.productId === wanted.id);
   if (!wantedShelf) throw new Error(`No shelf for ${wanted.id}`);
 
@@ -123,11 +126,12 @@ export function spawnCustomer(
   }
   const browseCount = 1 + Math.floor(rng() * 2); // 1-2 other shelves
   const waypoints: Waypoint[] = [{ ...DOORWAY }];
+  const frontX = (index: number): number => SHELF_FRONT_X[index % SHELF_FRONT_X.length] ?? 0;
   for (const index of otherIndices.slice(0, browseCount)) {
-    waypoints.push({ x: SHELF_FRONT_X[index] ?? 0, z: SHELF_FRONT_Z });
+    waypoints.push({ x: frontX(index), z: SHELF_FRONT_Z });
   }
   waypoints.push({
-    x: SHELF_FRONT_X[state.shelves.indexOf(wantedShelf)] ?? 0,
+    x: frontX(state.shelves.indexOf(wantedShelf)),
     z: SHELF_FRONT_Z,
     shelfId: wantedShelf.id,
   });

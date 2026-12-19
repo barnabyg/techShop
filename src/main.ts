@@ -8,6 +8,7 @@ import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
 import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
+import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
 import './style.css';
 
 const state: GameState = createInitialState();
@@ -19,6 +20,8 @@ const toastEl = document.getElementById('toast');
 const orderScreenEl = document.getElementById('order-screen');
 const checkoutScreenEl = document.getElementById('checkout-screen');
 const queueEl = document.getElementById('queue');
+const daySummaryEl = document.getElementById('day-summary');
+const gameOverEl = document.getElementById('game-over');
 if (
   !(canvas instanceof HTMLCanvasElement) ||
   !hud ||
@@ -27,7 +30,9 @@ if (
   !toastEl ||
   !orderScreenEl ||
   !checkoutScreenEl ||
-  !queueEl
+  !queueEl ||
+  !daySummaryEl ||
+  !gameOverEl
 ) {
   throw new Error('Missing required DOM elements');
 }
@@ -39,6 +44,8 @@ const toastNode: HTMLElement = toastEl;
 const orderRoot: HTMLElement = orderScreenEl;
 const checkoutRoot: HTMLElement = checkoutScreenEl;
 const queueNode: HTMLElement = queueEl;
+const daySummaryNode: HTMLElement = daySummaryEl;
+const gameOverNode: HTMLElement = gameOverEl;
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -87,10 +94,13 @@ function refreshAll(): void {
 
 function renderHud(): void {
   hudEl.textContent = '';
+  const rentText =
+    rentDueInDays(state) === 1 ? 'Due tomorrow' : `Due Day ${String(nextRentDay(state))}`;
   const entries: [string, string][] = [
     ['Cash', `£${state.cash.toFixed(2)}`],
     ['Day', String(state.day)],
     ['Reputation', `${state.reputation.toFixed(1)} / 5`],
+    ['Rent', rentText],
   ];
   for (const [label, value] of entries) {
     const item = document.createElement('div');
@@ -113,6 +123,90 @@ function toast(message: string): void {
     toastNode.classList.remove('show');
   }, 2500);
 }
+
+let summaryOpen = false;
+let gameOverOpen = false;
+let gameOverShown = false;
+
+function overlayButton(text: string, onClick: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = text;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function showDaySummary(summary: DailySummary): void {
+  summaryOpen = true;
+  daySummaryNode.textContent = '';
+  const heading = document.createElement('h2');
+  heading.textContent = `Day ${String(summary.day)} complete`;
+  daySummaryNode.append(heading);
+  const lines: string[] = [
+    `Sales: £${summary.salesAmount.toFixed(2)} from ${String(summary.salesUnits)} unit(s).`,
+    `Stock: ${String(summary.stock.stocked)} stocked, ${String(summary.stock.empty)} empty (of ${String(summary.stock.total)} shelves).`,
+    `Reputation: ${summary.reputationStart.toFixed(1)} → ${summary.reputationEnd.toFixed(1)} (${summary.reputationChange >= 0 ? '+' : ''}${summary.reputationChange.toFixed(1)}).`,
+  ];
+  if (summary.rentCharged > 0) {
+    lines.push(`Rent charged: £${summary.rentCharged.toFixed(2)}.`);
+  }
+  if (summary.bankrupt) {
+    lines.push('Rent has pushed cash below zero — the shop is bankrupt.');
+  }
+  for (const line of lines) {
+    const p = document.createElement('p');
+    p.textContent = line;
+    daySummaryNode.append(p);
+  }
+  daySummaryNode.append(
+    overlayButton('Continue (Esc)', () => {
+      dismissDaySummary();
+    }),
+  );
+  daySummaryNode.classList.remove('hidden');
+  document.exitPointerLock();
+}
+
+function dismissDaySummary(): void {
+  if (!summaryOpen) return;
+  summaryOpen = false;
+  daySummaryNode.classList.add('hidden');
+  if (state.bankrupt) {
+    showGameOver();
+    return;
+  }
+  void gameCanvas.requestPointerLock();
+}
+
+function showGameOver(): void {
+  gameOverOpen = true;
+  gameOverShown = true;
+  gameOverNode.textContent = '';
+  const heading = document.createElement('h2');
+  heading.textContent = 'Bankrupt';
+  gameOverNode.append(heading);
+  const p = document.createElement('p');
+  p.textContent = `Cash fell below zero on Day ${String(state.day)}. No new customers will arrive.`;
+  gameOverNode.append(p);
+  gameOverNode.append(
+    overlayButton('Continue viewing (Esc)', () => {
+      gameOverOpen = false;
+      gameOverNode.classList.add('hidden');
+      void gameCanvas.requestPointerLock();
+    }),
+  );
+  gameOverNode.classList.remove('hidden');
+  document.exitPointerLock();
+}
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && summaryOpen) dismissDaySummary();
+  else if (event.code === 'Escape' && gameOverOpen) {
+    gameOverOpen = false;
+    gameOverNode.classList.add('hidden');
+    void gameCanvas.requestPointerLock();
+  }
+});
 
 const orderScreen = createOrderScreen(orderRoot, {
   state,
@@ -261,11 +355,18 @@ const clock = new THREE.Clock();
 function tick(): void {
   requestAnimationFrame(tick);
   const delta = Math.min(clock.getDelta(), 0.05);
+  for (const dayEvent of tickDay(state, delta)) {
+    if (dayEvent.type === 'dayComplete') showDaySummary(dayEvent.summary);
+    else toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
+  }
+  if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   spawnTimer += delta;
   if (spawnTimer >= nextSpawnIn) {
     spawnTimer = 0;
     nextSpawnIn = 8 + Math.random() * 7;
-    if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, Math.random);
+    if (!state.bankrupt && state.customers.length < MAX_CUSTOMERS) {
+      spawnCustomer(state, Math.random);
+    }
   }
   const customerEvents = tickCustomers(state, delta, Math.random);
   for (const event of customerEvents) {
