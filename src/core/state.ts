@@ -37,6 +37,15 @@ export interface GameState {
   storage: StorageCrate[];
   carriedCrateId: string | null;
   customers: Customer[];
+  /** Sales accumulated on the current day; reset on day rollover (#6). */
+  salesTodayAmount: number;
+  salesTodayUnits: number;
+  /** Seconds elapsed in the current day, from 0 at day start. */
+  dayTimeSeconds: number;
+  /** Reputation captured when the current day began. */
+  dayStartReputation: number;
+  /** Set by the rent logic in tickDay when cash falls below zero. */
+  bankrupt: boolean;
 }
 
 export function createInitialState(): GameState {
@@ -61,5 +70,10 @@ export function createInitialState(): GameState {
     storage: [],
     carriedCrateId: null,
     customers: [],
+    salesTodayAmount: 0,
+    salesTodayUnits: 0,
+    dayTimeSeconds: 0,
+    dayStartReputation: STARTING_REPUTATION,
+    bankrupt: false,
   };
 }

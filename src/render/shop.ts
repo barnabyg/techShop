@@ -155,7 +155,7 @@ export function buildShop(state: GameState): ShopBuild {
     statusMat: THREE.MeshStandardMaterial;
   }[] = [];
   state.shelves.forEach((slot, index) => {
-    const x = SHELF_X[index] ?? 0;
+    const x = SHELF_X[index % SHELF_X.length] ?? 0;
     const z = SHELF_Z;
     scene.add(box(2.4, 1.9, 0.08, SHELF_MAT, x, 0.95, z - 0.3)); // back panel
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x - 1.16, 0.95, z)); // side posts
