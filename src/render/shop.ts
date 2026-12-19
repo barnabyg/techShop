@@ -5,7 +5,7 @@ import {
   type GameState,
   type ShelfSlot,
 } from '../core/state.js';
-import { productById } from '../core/catalogue.js';
+import { TIERS, productById, type Product, type Tier } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
 import {
@@ -82,6 +82,48 @@ export function textSprite(text: string): THREE.Sprite {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
   sprite.scale.set(0.9, 0.17, 1);
   return sprite;
+}
+
+/** Tier-colour encoding, shared by the header rule and the back-panel stripe. */
+const TIER_COLOURS: Record<Tier, number> = {
+  1: 0x2fa84f,
+  2: 0x2f7fd6,
+  3: 0xe8a013,
+  4: 0x9b59b6,
+};
+
+/**
+ * Shelf header: product name on one line, current price and tier on the
+ * second. A fresh material/texture per call, so refreshShelves can swap
+ * it in on price changes and dispose the previous one.
+ */
+function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#22262b';
+  ctx.fillRect(0, 0, 1024, 160);
+  ctx.fillStyle = `#${TIER_COLOURS[product.tier].toString(16).padStart(6, '0')}`;
+  ctx.fillRect(0, 148, 1024, 12);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f5f2ea';
+  let fontSize = 64;
+  ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  while (ctx.measureText(product.name).width > 960 && fontSize > 32) {
+    fontSize -= 4;
+    ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  }
+  ctx.fillText(product.name, 512, 58);
+  const tierLabel = TIERS.find((entry) => entry.tier === product.tier)?.label ?? '';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.fillText(`£${price.toFixed(2)}  ·  Tier ${String(product.tier)} — ${tierLabel}`, 512, 118);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
 }
 
 /**
@@ -248,26 +290,48 @@ export function buildShop(state: GameState): ShopBuild {
   ];
 
   const shelfBoards: {
-    group: THREE.Group;
+    upperGroup: THREE.Group;
+    lowerGroup: THREE.Group;
     slot: ShelfSlot;
     statusMat: THREE.MeshStandardMaterial;
+    header: THREE.Mesh;
   }[] = [];
   state.shelves.forEach((slot, index) => {
     const { x, z } = shelfPosition(index);
+    const product = productById(slot.productId);
     scene.add(box(2.4, 1.9, 0.08, SHELF_MAT, x, 0.95, z - 0.3)); // back panel
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x - 1.16, 0.95, z)); // side posts
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x + 1.16, 0.95, z));
     scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 1.2, z)); // upper board
     scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 0.55, z)); // lower board
-    const board = new THREE.Group();
-    board.position.set(x, 1.23, z + 0.05);
-    scene.add(board);
+    // End caps capping each board end.
+    for (const boardTop of [1.23, 0.58]) {
+      for (const endX of [x - 1.2, x + 1.2]) {
+        scene.add(box(0.06, 0.28, 0.7, SHELF_MAT, endX, boardTop + 0.14, z));
+      }
+    }
+    // Tier-colour stripe on the back panel, above the upper board.
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: TIER_COLOURS[product.tier],
+      roughness: 0.6,
+    });
+    scene.add(box(2.4, 0.09, 0.03, stripeMat, x, 1.85, z - 0.245));
+    const upperGroup = new THREE.Group();
+    upperGroup.position.set(x, 1.23, z + 0.05);
+    scene.add(upperGroup);
+    const lowerGroup = new THREE.Group();
+    lowerGroup.position.set(x, 0.58, z + 0.05);
+    scene.add(lowerGroup);
     const statusMat = new THREE.MeshStandardMaterial({ emissive: 0x000000 });
     scene.add(box(1.2, 0.09, 0.04, statusMat, x, 1.98, z + 0.42)); // stock-level cue
-    const label = textSprite(productById(slot.productId).name);
-    label.position.set(x, 2.15, z + 0.4);
-    scene.add(label);
-    shelfBoards.push({ group: board, slot, statusMat });
+    const header = new THREE.Mesh(
+      cachedPlaneGeometry(2.2, 0.34),
+      shelfHeaderMaterial(product, state.prices[product.id] ?? product.defaultSellPrice),
+    );
+    header.position.set(x, 2.25, z + 0.42);
+    header.receiveShadow = true;
+    scene.add(header);
+    shelfBoards.push({ upperGroup, lowerGroup, slot, statusMat, header });
     interactables.push({
       id: `shelf:${slot.id}`,
       kind: 'shelf',
@@ -333,15 +397,35 @@ export function buildShop(state: GameState): ShopBuild {
   colliders.push({ minX: 6.9, maxX: 9.5, minZ: 1.3, maxZ: 2.3 });
 
   function refreshShelves(current: GameState): void {
-    for (const { group, slot, statusMat } of shelfBoards) {
+    for (const { upperGroup, lowerGroup, slot, statusMat, header } of shelfBoards) {
       const live = current.shelves.find((entry) => entry.id === slot.id);
-      disposeGroupContents(group);
+      disposeGroupContents(upperGroup);
+      disposeGroupContents(lowerGroup);
       const count = live?.stock ?? 0;
-      for (let i = 0; i < count; i++) {
-        const item = buildProduct(productById(slot.productId).shape);
+      // Upper board gets the ceil half, lower the floor half (8 -> 4 + 4),
+      // each in a 4-column grid.
+      const upperCount = Math.ceil(count / 2);
+      const lowerCount = count - upperCount;
+      const product = productById(slot.productId);
+      for (let i = 0; i < upperCount; i++) {
+        const item = buildProduct(product.shape);
         item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
-        group.add(item);
+        upperGroup.add(item);
       }
+      for (let i = 0; i < lowerCount; i++) {
+        const item = buildProduct(product.shape);
+        item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
+        lowerGroup.add(item);
+      }
+      // Redraw the header so a price change shows without rebuilding the shop.
+      const oldMaterial = header.material as THREE.MeshStandardMaterial;
+      const newMaterial = shelfHeaderMaterial(
+        product,
+        current.prices[product.id] ?? product.defaultSellPrice,
+      );
+      if (oldMaterial.map) oldMaterial.map.dispose();
+      oldMaterial.dispose();
+      header.material = newMaterial;
       const level = stockLevel(count, live?.capacity ?? slot.capacity);
       // Red = empty, amber = low, grey = partial, green = full.
       statusMat.color.setHex(
