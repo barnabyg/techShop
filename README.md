@@ -4,7 +4,9 @@ A first-person technology shop simulator built with Three.js, TypeScript, and Vi
 
 ## Launch
 
-Install once, then launch with a single command:
+Double-click `run.bat` (or run `.\run.bat` in PowerShell). It installs dependencies on first run, starts the dev server, and opens the browser. Set the `PORT` environment variable to use a port other than 5173.
+
+Or install once and launch with a single command:
 
 ```powershell
 npm.cmd install
