@@ -1,5 +1,5 @@
 import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
-import type { GameState, ShelfSlot } from './state.js';
+import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
 /** Balance tuning (#8): first customer arrives quickly, later spawns are
@@ -7,8 +7,6 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
-export const SHELF_FRONT_Z = -3.1;
-export const SHELF_FRONT_X: readonly number[] = [-7.5, -2.5, 2.5, 7.5];
 export const ENTRANCE = { x: 0, z: 6.8 } as const;
 export const DOORWAY = { x: 0, z: 2.8 } as const;
 export const QUEUE_SPOTS: readonly { readonly x: number; readonly z: number }[] = [
@@ -131,13 +129,11 @@ export function spawnCustomer(
   }
   const browseCount = 1 + Math.floor(rng() * 2); // 1-2 other shelves
   const waypoints: Waypoint[] = [{ ...DOORWAY }];
-  const frontX = (index: number): number => SHELF_FRONT_X[index % SHELF_FRONT_X.length] ?? 0;
   for (const index of otherIndices.slice(0, browseCount)) {
-    waypoints.push({ x: frontX(index), z: SHELF_FRONT_Z });
+    waypoints.push({ ...shelfFrontPosition(index) });
   }
   waypoints.push({
-    x: frontX(state.shelves.indexOf(wantedShelf)),
-    z: SHELF_FRONT_Z,
+    ...shelfFrontPosition(state.shelves.indexOf(wantedShelf)),
     shelfId: wantedShelf.id,
   });
 

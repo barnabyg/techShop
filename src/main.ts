@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { createInitialState, type GameState } from './core/state.js';
-import { carriedCrate, pickUpCrate, placeCrateAtShelf, stockLevel } from './core/inventory.js';
+import {
+  carriedCrate,
+  pickUpCrate,
+  placeCrateAtShelf,
+  putDownCrate,
+  stockLevel,
+} from './core/inventory.js';
 import { productById } from './core/catalogue.js';
 import {
   FIRST_SPAWN_SECONDS,
@@ -311,7 +317,11 @@ function handleInteract(target: Interactable): void {
       }
       const result = placeCrateAtShelf(state, slot.id);
       if (!result.ok) {
-        toast(result.reason);
+        toast(
+          crate.productId !== slot.productId
+            ? `${result.reason} Press Q to put the crate down.`
+            : result.reason,
+        );
         break;
       }
       toast(
@@ -344,12 +354,25 @@ function handleInteract(target: Interactable): void {
   }
 }
 
+function handlePutDown(): void {
+  const result = putDownCrate(state);
+  if (!result.ok) {
+    toast(result.reason);
+    return;
+  }
+  toast(`Put down ${productById(result.value.productId).name} x${String(result.value.quantity)}.`);
+  refreshAll();
+}
+
 const keys = new Set<string>();
 window.addEventListener('keydown', (event) => {
   keys.add(event.code);
-  if (event.code === 'KeyE' && document.pointerLockElement === gameCanvas) {
+  if (document.pointerLockElement !== gameCanvas) return;
+  if (event.code === 'KeyE') {
     const target = nearestInteractable();
     if (target) handleInteract(target);
+  } else if (event.code === 'KeyQ') {
+    handlePutDown();
   }
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -482,8 +505,13 @@ function tick(): void {
   }
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
   const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;
-  promptNode.textContent = target ? `Press E — ${target.label}` : '';
-  promptNode.classList.toggle('hidden', target === null);
+  const carrying = carriedCrate(state) !== null;
+  promptNode.textContent = target
+    ? `Press E — ${target.label}${carrying ? ' • Press Q — Put crate down' : ''}`
+    : carrying
+      ? 'Press Q — Put crate down'
+      : '';
+  promptNode.classList.toggle('hidden', promptNode.textContent === '');
   renderHud();
   renderer.render(scene, camera);
 }

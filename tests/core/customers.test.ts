@@ -11,6 +11,7 @@ import {
   type RandomSource,
 } from '../../src/core/customers.js';
 import { createInitialState, type GameState } from '../../src/core/state.js';
+import { CATALOGUE } from '../../src/core/catalogue.js';
 
 function setStock(state: GameState, productId: string, stock: number): void {
   const slot = state.shelves.find((entry) => entry.productId === productId);
@@ -76,6 +77,19 @@ describe('spawnCustomer', () => {
       second.patience,
       second.wantedProductId,
     ]);
+  });
+
+  it('walks to a distinct front spot for each wanted product', () => {
+    // Regression: browse targets used to be indexed modulo 4, so customers
+    // for 7 of 11 products were sent to another product's shelf.
+    const fronts = new Set<string>();
+    for (const product of CATALOGUE) {
+      const customer = spawnCustomer(createInitialState(), createSeededRandom(11), product.id);
+      const wanted = customer.waypoints[customer.waypoints.length - 1];
+      expect(wanted?.shelfId).toBe(`shelf-${String(CATALOGUE.indexOf(product) + 1)}`);
+      fronts.add(`${String(wanted?.x)},${String(wanted?.z)}`);
+    }
+    expect(fronts.size).toBe(CATALOGUE.length);
   });
 
   it('seeded rng is deterministic', () => {

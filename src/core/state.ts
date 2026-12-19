@@ -13,6 +13,44 @@ export const RENT_AMOUNT = 125;
 export const RENT_EVERY_DAYS = 5;
 
 /**
+ * One distinct floor position per catalogue product, in catalogue order
+ * (shelves are created in that order, and `createInitialState` indexes
+ * this list by shelf index). Two rows facing south: six along the north
+ * wall, five in a second row with an aisle between them. Every product
+ * must have its own bay — reusing a position makes several shelves
+ * share one interactable spot, so only the first one is ever reachable.
+ * Adding a product requires adding a position here.
+ */
+export const SHELF_POSITIONS: readonly { readonly x: number; readonly z: number }[] = [
+  { x: -8.5, z: -4.5 },
+  { x: -5.1, z: -4.5 },
+  { x: -1.7, z: -4.5 },
+  { x: 1.7, z: -4.5 },
+  { x: 5.1, z: -4.5 },
+  { x: 8.5, z: -4.5 },
+  { x: -8.5, z: -1.2 },
+  { x: -5.1, z: -1.2 },
+  { x: -1.7, z: -1.2 },
+  { x: 1.7, z: -1.2 },
+  { x: 5.1, z: -1.2 },
+];
+
+/** Distance south of a shelf's centre where a customer (or player) stands. */
+export const SHELF_FRONT_OFFSET = 0.9;
+
+export function shelfPosition(index: number): { readonly x: number; readonly z: number } {
+  const position = SHELF_POSITIONS[index];
+  if (!position) throw new Error(`No shelf position for index ${String(index)}`);
+  return position;
+}
+
+/** The standing spot in front of the shelf at `index`. */
+export function shelfFrontPosition(index: number): { readonly x: number; readonly z: number } {
+  const position = shelfPosition(index);
+  return { x: position.x, z: position.z + SHELF_FRONT_OFFSET };
+}
+
+/**
  * One product slot on one shelf. Stock starts at zero; later tickets fill
  * these from crates and deplete them via customer picks.
  */

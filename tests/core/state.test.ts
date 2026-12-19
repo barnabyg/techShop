@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE } from '../../src/core/catalogue.js';
-import { SHELF_CAPACITY, createInitialState } from '../../src/core/state.js';
+import {
+  SHELF_CAPACITY,
+  SHELF_POSITIONS,
+  createInitialState,
+  shelfFrontPosition,
+  shelfPosition,
+} from '../../src/core/state.js';
 
 describe('createInitialState', () => {
   it('starts with £250, Day 1 and neutral reputation', () => {
@@ -26,6 +32,34 @@ describe('createInitialState', () => {
     for (const product of CATALOGUE) {
       expect(state.prices[product.id]).toBe(product.defaultSellPrice);
     }
+  });
+
+  it('gives every product its own, separated shelf position', () => {
+    // Regression: bays used to be indexed modulo 4, so 11 products shared
+    // 4 positions and only the first product per bay could be restocked.
+    expect(SHELF_POSITIONS.length).toBeGreaterThanOrEqual(CATALOGUE.length);
+    const seen = new Set<string>();
+    for (let index = 0; index < CATALOGUE.length; index++) {
+      const position = shelfPosition(index);
+      const key = `${String(position.x)},${String(position.z)}`;
+      expect(seen.has(key)).toBe(false);
+      seen.add(key);
+      expect(position.x).toBeGreaterThanOrEqual(-9.7);
+      expect(position.x).toBeLessThanOrEqual(9.7);
+      expect(position.z).toBeGreaterThanOrEqual(-6.8);
+      expect(position.z).toBeLessThanOrEqual(-0.5);
+      for (let other = 0; other < index; other++) {
+        const prev = shelfPosition(other);
+        expect(Math.hypot(position.x - prev.x, position.z - prev.z)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('puts every shelf front on a distinct standing spot', () => {
+    const fronts = CATALOGUE.map((_, index) => shelfFrontPosition(index));
+    expect(
+      new Set(fronts.map((front) => `${String(front.x)},${String(front.z)}`).values()).size,
+    ).toBe(CATALOGUE.length);
   });
 
   it('returns independent state on each call', () => {
