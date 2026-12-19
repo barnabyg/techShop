@@ -6,8 +6,9 @@ export const STARTING_DAY = 1;
 export const STARTING_REPUTATION = 3;
 export const SHELF_CAPACITY = 8;
 export const DAY_LENGTH_SECONDS = 600;
-/** Balance tuning (#8): £25/day, up from £20, so an empty shop bleeds
- * visibly and rent is a real constraint on rapid expansion. */
+/** Balance tuning (#8): £125 every 5 days (a £25/day average, up from
+ * £20), charged as a lump sum on rollover into days 6, 11, … so an
+ * empty shop cannot coast indefinitely and rent constrains expansion. */
 export const RENT_AMOUNT = 125;
 export const RENT_EVERY_DAYS = 5;
 

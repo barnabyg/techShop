@@ -8,16 +8,8 @@ import { expect, test, type Page } from '@playwright/test';
  * action itself goes through real keyboard, pointer-lock and DOM paths.
  */
 
-interface DebugGameState {
-  cash: number;
-  day: number;
-  reputation: number;
-  dayTimeSeconds: number;
-  carriedCrateId: string | null;
-  shelves: { productId: string; stock: number }[];
-  storage: { id: string; productId: string; quantity: number }[];
-}
-
+/** Snapshot of the `?e2e=1` debug state, and the shape used inside the
+ * page for handle lookups (the two are kept in sync by hand). */
 interface StateSnapshot {
   cash: number;
   day: number;
@@ -28,11 +20,18 @@ interface StateSnapshot {
   storage: { id: string; productId: string; quantity: number }[];
 }
 
+interface TechShopHandle {
+  state: StateSnapshot;
+  teleport(x: number, z: number): void;
+  pointerLocked?: boolean;
+}
+
 // Handle lookups must be inlined in every evaluate callback: functions
-// defined in this test file do not exist in the page's context.
+// defined in this test file do not exist in the page's context. The
+// shared TechShopHandle type is compile-time only, so that is fine.
 async function snapshot(page: Page): Promise<StateSnapshot> {
   return page.evaluate(() => {
-    const handle = (window as unknown as { __techshop?: { state: DebugGameState } }).__techshop;
+    const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     const state = handle.state;
     return {
@@ -54,11 +53,7 @@ async function snapshot(page: Page): Promise<StateSnapshot> {
 async function teleport(page: Page, x: number, z: number): Promise<void> {
   await page.evaluate(
     ({ x, z }) => {
-      const handle = (
-        window as unknown as {
-          __techshop?: { teleport(x: number, z: number): void };
-        }
-      ).__techshop;
+      const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
       if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
       handle.teleport(x, z);
     },
@@ -66,18 +61,22 @@ async function teleport(page: Page, x: number, z: number): Promise<void> {
   );
 }
 
+async function expectPointerLocked(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.pointerLockElement === document.getElementById('game'),
+    null,
+    { timeout: 10_000 },
+  );
+}
+
 async function ensureLocked(page: Page): Promise<void> {
   const locked = await page.evaluate(() => {
-    const handle = (window as unknown as { __techshop?: { pointerLocked?: boolean } }).__techshop;
+    const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
     return handle?.pointerLocked ?? false;
   });
   if (!locked) {
     await page.mouse.click(640, 360);
-    await page.waitForFunction(
-      () => document.pointerLockElement === document.getElementById('game'),
-      null,
-      { timeout: 10_000 },
-    );
+    await expectPointerLocked(page);
   }
 }
 
@@ -93,11 +92,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
 
   // Capture the pointer lock by clicking the shop.
   await page.mouse.click(640, 360);
-  await page.waitForFunction(
-    () => document.pointerLockElement === document.getElementById('game'),
-    null,
-    { timeout: 10_000 },
-  );
+  await expectPointerLocked(page);
 
   // 1. Order 4 Wireless Mice at the shop computer.
   await teleport(page, 7.3, 1.8);
@@ -137,7 +132,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   // succeeds and the test does not wait on price/stock dice rolls. The
   // order/carry/restock path above was exercised for real.
   await page.evaluate(() => {
-    const handle = (window as unknown as { __techshop?: { state: DebugGameState } }).__techshop;
+    const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     for (const slot of handle.state.shelves) slot.stock = 8;
   });
@@ -156,7 +151,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   // 4. Roll the day over (fixture: jump the day clock to the last half second)
   // and confirm the summary, the new day, and the day-close autosave.
   await page.evaluate(() => {
-    const handle = (window as unknown as { __techshop?: { state: DebugGameState } }).__techshop;
+    const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     handle.state.dayTimeSeconds = 599.5;
   });

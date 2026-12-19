@@ -4,6 +4,8 @@ A first-person technology shop simulator built with Three.js, TypeScript, and Vi
 
 ## Launch
 
+Install once, then launch with a single command:
+
 ```powershell
 npm.cmd install
 npm.cmd run dev

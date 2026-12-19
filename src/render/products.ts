@@ -144,9 +144,9 @@ export function buildProduct(shape: ProductShape): THREE.Group {
       body.position.y = 0.045;
       group.add(body);
       const leftPad = box(0.08, 0.05, 0.14, MAT);
-      leftPad.position.set(-0.28, 0.025, 0);
+      leftPad.position.set(-0.25, 0.025, 0);
       const rightPad = leftPad.clone();
-      rightPad.position.x = 0.28;
+      rightPad.position.x = 0.25;
       const lightStrip = box(0.3, 0.02, 0.02, MAT_SCREEN);
       lightStrip.position.set(0, 0.095, 0.11);
       group.add(leftPad, rightPad, lightStrip);

@@ -9,12 +9,12 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build && playwright test",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
-    "verify": "prettier --check . && eslint . && tsc --noEmit && vitest run && vite build && npm run test:e2e"
+    "verify": "prettier --check . && eslint . && tsc --noEmit && vitest run && npm run test:e2e"
   },
   "dependencies": {
     "three": "0.182.0"
