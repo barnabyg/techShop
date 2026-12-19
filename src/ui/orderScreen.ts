@@ -53,6 +53,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
 
   function buildProductRow(product: Product, locked: boolean): HTMLElement {
     const row = element('div', locked ? 'order-row order-row--locked' : 'order-row');
+    row.dataset.productId = product.id;
     row.append(element('span', 'order-name', product.name));
     row.append(element('span', 'order-cost', `Wholesale ${money(product.wholesaleCost)}`));
     row.append(element('span', 'order-default', `Default ${money(product.defaultSellPrice)}`));
@@ -171,6 +172,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     if (!open) return;
     open = false;
     overlay.classList.add('hidden');
+    root.classList.add('hidden');
     deps.onClose();
   }
 
@@ -179,6 +181,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     messageEl.textContent = '';
     refresh();
     overlay.classList.remove('hidden');
+    root.classList.remove('hidden');
     document.exitPointerLock();
   }
 

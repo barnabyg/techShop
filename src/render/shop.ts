@@ -97,9 +97,9 @@ export function buildShop(state: GameState): ShopBuild {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x11151c);
 
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 0.9);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x556677, 1.1);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff2d9, 1.6);
+  const sun = new THREE.DirectionalLight(0xfff2d9, 1.9);
   sun.position.set(4, 10, 2);
   sun.castShadow = true;
   scene.add(sun);
@@ -117,6 +117,12 @@ export function buildShop(state: GameState): ShopBuild {
     const light = new THREE.PointLight(0xffffff, 12, 12, 1.8);
     light.position.set(x, 3.1, -2);
     scene.add(light);
+  }
+  // Warm accent lights over each shelf bay so stocked products read clearly.
+  for (const x of SHELF_X) {
+    const accent = new THREE.PointLight(0xffe6b8, 6, 6, 1.8);
+    accent.position.set(x, 2.6, -3.2);
+    scene.add(accent);
   }
 
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), FLOOR);
