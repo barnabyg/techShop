@@ -8,6 +8,20 @@ import {
 import { productById } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
+import {
+  BACK_ROOM_FLOOR_MAT,
+  BOARD_MAT,
+  CEILING_MAT,
+  COUNTER_MAT,
+  FLOOR_MAT,
+  HOUSING_MAT,
+  SHELF_MAT,
+  WALL_MAT,
+  cachedBoxGeometry,
+  cachedPlaneGeometry,
+  disposeGroupContents,
+  makeWoodTexture,
+} from './textures.js';
 
 export interface Interactable {
   readonly id: string;
@@ -35,16 +49,6 @@ export interface ShopBuild {
   refreshStorage(state: GameState): void;
 }
 
-const FLOOR = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.9 });
-const WALL = new THREE.MeshStandardMaterial({ color: 0xe8e6df, roughness: 0.95 });
-const SHELF_MAT = new THREE.MeshStandardMaterial({ color: 0x5b4a36, roughness: 0.7 });
-const BOARD_MAT = new THREE.MeshStandardMaterial({ color: 0x8a6d4d, roughness: 0.8 });
-const COUNTER_MAT = new THREE.MeshStandardMaterial({
-  color: 0x37414a,
-  roughness: 0.5,
-  metalness: 0.3,
-});
-
 function box(
   w: number,
   h: number,
@@ -54,7 +58,7 @@ function box(
   y: number,
   z: number,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const mesh = new THREE.Mesh(cachedBoxGeometry(w, h, d), mat);
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -80,16 +84,93 @@ export function textSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-const CRATE_MAT = new THREE.MeshStandardMaterial({ color: 0xa67c44, roughness: 0.85 });
-const CRATE_LID_MAT = new THREE.MeshStandardMaterial({ color: 0x8a6536, roughness: 0.85 });
+/**
+ * Wood for one crate. Created per crate (rather than shared module
+ * singletons) so disposeGroupContents can release the material and its
+ * texture when a refresh rebuilds the back-room crates, as it does for
+ * the per-build text sprites. Each seed gives a distinct grain.
+ */
+function crateWoodMaterial(seed: number, tint = 0xffffff): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    map: makeWoodTexture(seed),
+    color: tint,
+    roughness: 0.85,
+  });
+}
+
+/** Stencilled front label: product name and quantity on a pale board. */
+function crateFrontLabel(name: string, quantity: number): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#e9dfc6';
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = '#332612';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 496, 144);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 24, 464, 112);
+  // Deterministic speckle so the stencil reads as painted, not printed.
+  ctx.fillStyle = 'rgba(51,38,18,0.08)';
+  for (let i = 0; i < 24; i++) {
+    ctx.fillRect((i * 37 + 13) % 512, (i * 53 + 7) % 160, 4, 2);
+  }
+  ctx.fillStyle = '#2b2013';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let fontSize = 62;
+  ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  while (ctx.measureText(name.toUpperCase()).width > 440 && fontSize > 28) {
+    fontSize -= 4;
+    ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  }
+  ctx.fillText(name.toUpperCase(), 256, 58);
+  ctx.font = 'bold 46px sans-serif';
+  ctx.fillText(`QTY ${String(quantity)}`, 256, 116);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  const mesh = new THREE.Mesh(
+    cachedPlaneGeometry(0.68, 0.22),
+    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9 }),
+  );
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
 /** A delivery crate for one product, base at local origin, ~0.9 m wide. */
 export function buildCrateVisual(productId: string, quantity: number): THREE.Group {
+  const product = productById(productId);
+  const bodyMat = crateWoodMaterial(21);
+  const lidMat = crateWoodMaterial(22, 0xd9c8ac);
+  const battenMat = crateWoodMaterial(23, 0xb8a68a);
+  const seamMat = new THREE.MeshStandardMaterial({ color: 0x2f2013, roughness: 1 });
   const group = new THREE.Group();
-  group.add(box(0.9, 0.65, 0.9, CRATE_MAT, 0, 0.33, 0));
-  group.add(box(0.96, 0.08, 0.96, CRATE_LID_MAT, 0, 0.68, 0));
-  const label = textSprite(`${productById(productId).name} x${String(quantity)}`);
-  label.position.set(0, 1.02, 0);
+  group.add(box(0.9, 0.65, 0.9, bodyMat, 0, 0.33, 0));
+  // Corner battens, proud of the body on both faces they straddle.
+  for (const x of [-0.43, 0.43]) {
+    for (const z of [-0.43, 0.43]) {
+      group.add(box(0.1, 0.65, 0.1, battenMat, x, 0.33, z));
+    }
+  }
+  // Horizontal rails between the corners, framing the front label.
+  for (const y of [0.13, 0.53]) {
+    group.add(box(0.76, 0.09, 0.04, battenMat, 0, y, 0.46));
+    group.add(box(0.76, 0.09, 0.04, battenMat, 0, y, -0.46));
+    group.add(box(0.04, 0.09, 0.76, battenMat, 0.46, y, 0));
+    group.add(box(0.04, 0.09, 0.76, battenMat, -0.46, y, 0));
+  }
+  // Dark lid seam, then the lid overhanging it.
+  group.add(box(0.94, 0.04, 0.94, seamMat, 0, 0.67, 0));
+  group.add(box(0.96, 0.08, 0.96, lidMat, 0, 0.73, 0));
+  const frontLabel = crateFrontLabel(product.name, quantity);
+  frontLabel.position.set(0, 0.33, 0.455);
+  group.add(frontLabel);
+  // Floating label retained for distance readability.
+  const label = textSprite(`${product.name} x${String(quantity)}`);
+  label.position.set(0, 1.09, 0);
   group.add(label);
   return group;
 }
@@ -100,47 +181,61 @@ export function buildCrateVisual(productId: string, quantity: number): THREE.Gro
 export function buildShop(state: GameState): ShopBuild {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x11151c);
+  scene.fog = new THREE.Fog(0x11151c, 15, 45);
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x556677, 1.1);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff2d9, 1.9);
   sun.position.set(4, 10, 2);
   sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -12;
+  sun.shadow.camera.right = 12;
+  sun.shadow.camera.top = 10;
+  sun.shadow.camera.bottom = -10;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 30;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
   scene.add(sun);
   for (const x of [-7, -2.5, 2.5, 7]) {
+    // Recessed housing flush with the ceiling, panel inset below it.
+    scene.add(box(2.4, 0.05, 1.0, HOUSING_MAT, x, 3.5, -2));
     const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.08, 0.8),
+      cachedBoxGeometry(2.2, 0.08, 0.8),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: 0xffffff,
         emissiveIntensity: 0.9,
       }),
     );
-    panel.position.set(x, 3.4, -2);
+    panel.position.set(x, 3.47, -2);
     scene.add(panel);
     const light = new THREE.PointLight(0xffffff, 12, 12, 1.8);
     light.position.set(x, 3.1, -2);
     scene.add(light);
   }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), FLOOR);
+  const floor = new THREE.Mesh(cachedPlaneGeometry(20, 14), FLOOR_MAT);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
-  const backRoomFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(20, 3.5),
-    new THREE.MeshStandardMaterial({ color: 0x6b655c, roughness: 1 }),
-  );
+  const backRoomFloor = new THREE.Mesh(cachedPlaneGeometry(20, 3.5), BACK_ROOM_FLOOR_MAT);
   backRoomFloor.rotation.x = -Math.PI / 2;
   backRoomFloor.position.set(0, 0.01, 5.25);
   backRoomFloor.receiveShadow = true;
   scene.add(backRoomFloor);
-  scene.add(box(20, 3.5, 0.3, WALL, 0, 1.75, -7.15));
-  scene.add(box(20, 3.5, 0.3, WALL, 0, 1.75, 7.15));
-  scene.add(box(0.3, 3.5, 14, WALL, -10.15, 1.75, 0));
-  scene.add(box(0.3, 3.5, 14, WALL, 10.15, 1.75, 0));
+  const ceiling = new THREE.Mesh(cachedPlaneGeometry(20, 14), CEILING_MAT);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = 3.5;
+  ceiling.receiveShadow = true;
+  scene.add(ceiling);
+  scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, -7.15));
+  scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, 7.15));
+  scene.add(box(0.3, 3.5, 14, WALL_MAT, -10.15, 1.75, 0));
+  scene.add(box(0.3, 3.5, 14, WALL_MAT, 10.15, 1.75, 0));
   // Partition with doorway gap |x| < 1.
-  scene.add(box(9, 3.5, 0.3, WALL, -5.5, 1.75, 3.5));
-  scene.add(box(9, 3.5, 0.3, WALL, 5.5, 1.75, 3.5));
+  scene.add(box(9, 3.5, 0.3, WALL_MAT, -5.5, 1.75, 3.5));
+  scene.add(box(9, 3.5, 0.3, WALL_MAT, 5.5, 1.75, 3.5));
 
   const interactables: Interactable[] = [];
   const colliders: ShopBuild['colliders'] = [
@@ -240,10 +335,7 @@ export function buildShop(state: GameState): ShopBuild {
   function refreshShelves(current: GameState): void {
     for (const { group, slot, statusMat } of shelfBoards) {
       const live = current.shelves.find((entry) => entry.id === slot.id);
-      while (group.children.length > 0) {
-        const child = group.children.pop();
-        if (child) group.remove(child);
-      }
+      disposeGroupContents(group);
       const count = live?.stock ?? 0;
       for (let i = 0; i < count; i++) {
         const item = buildProduct(productById(slot.productId).shape);
@@ -271,10 +363,7 @@ export function buildShop(state: GameState): ShopBuild {
   scene.add(storageGroup);
   const crateInteractables: Interactable[] = [];
   function refreshStorage(current: GameState): void {
-    while (storageGroup.children.length > 0) {
-      const child = storageGroup.children.pop();
-      if (child) storageGroup.remove(child);
-    }
+    disposeGroupContents(storageGroup);
     crateInteractables.length = 0;
     current.storage.forEach((crate, index) => {
       const x = -8 + (index % 6) * 1.6;
