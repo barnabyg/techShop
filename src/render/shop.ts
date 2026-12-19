@@ -8,6 +8,7 @@ import {
 import { TIERS, productById, type Product, type Tier } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
+import { createScreenUiMaterial } from './screenUi.js';
 import {
   BACK_ROOM_FLOOR_MAT,
   BOARD_MAT,
@@ -342,19 +343,52 @@ export function buildShop(state: GameState): ShopBuild {
     colliders.push({ minX: x - 1.2, maxX: x + 1.2, minZ: z - 0.35, maxZ: z + 0.35 });
   });
 
-  // Till counter (south-west of the shop floor).
+  const furnitureDark = new THREE.MeshStandardMaterial({
+    color: 0x22262b,
+    roughness: 0.55,
+    metalness: 0.25,
+  });
+  const furnitureLight = new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.5 });
+  const furnitureMetal = new THREE.MeshStandardMaterial({
+    color: 0xb8bec6,
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5f2ea, roughness: 0.95 });
+
+  // Till counter (south-west of the shop floor). Top at y = 1.05.
   scene.add(box(2.6, 1.05, 1.0, COUNTER_MAT, -8.2, 0.53, 1.8));
+  // Cash drawer at the west end, with a handle bar on its front edge.
+  scene.add(box(0.55, 0.08, 0.65, furnitureDark, -8.85, 1.09, 1.8));
+  scene.add(box(0.3, 0.025, 0.025, furnitureMetal, -8.85, 1.14, 2.14));
+  // Checkout display on a stand, facing south.
+  scene.add(box(0.34, 0.02, 0.24, furnitureDark, -7.9, 1.06, 1.75));
+  scene.add(box(0.06, 0.18, 0.04, furnitureDark, -7.9, 1.15, 1.78));
+  const tillBezel = box(0.62, 0.42, 0.05, furnitureDark, -7.9, 1.4, 1.78);
+  tillBezel.rotation.x = -0.2;
+  scene.add(tillBezel);
   const tillScreen = box(
-    0.5,
-    0.35,
-    0.08,
-    new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x3a8fc2, emissiveIntensity: 0.8 }),
-    -8.2,
-    1.25,
-    1.8,
+    0.54,
+    0.34,
+    0.02,
+    createScreenUiMaterial({ hue: 145, seed: 7, orientation: 'landscape', layout: 'desktop' }),
+    -7.9,
+    1.4,
+    1.82,
   );
-  tillScreen.rotation.x = -0.3;
+  tillScreen.rotation.x = -0.2;
   scene.add(tillScreen);
+  // Receipt printer with a paper slot and a strip trailing over the top.
+  scene.add(box(0.42, 0.14, 0.36, furnitureLight, -7.1, 1.12, 1.8));
+  scene.add(box(0.36, 0.015, 0.04, furnitureDark, -7.1, 1.2, 1.78));
+  scene.add(box(0.28, 0.005, 0.25, paperMat, -7.1, 1.195, 1.62));
+  // Card reader: small tilted body with a dark keypad face, south-east corner.
+  const cardReader = new THREE.Group();
+  cardReader.position.set(-7.45, 1.07, 2.05);
+  cardReader.rotation.x = 0.35;
+  cardReader.add(box(0.12, 0.03, 0.18, furnitureDark, 0, 0, 0));
+  cardReader.add(box(0.09, 0.012, 0.13, furnitureMetal, 0, 0.018, 0));
+  scene.add(cardReader);
   interactables.push({
     id: 'till',
     kind: 'till',
@@ -364,29 +398,48 @@ export function buildShop(state: GameState): ShopBuild {
   });
   colliders.push({ minX: -9.5, maxX: -6.9, minZ: 1.3, maxZ: 2.3 });
 
-  // Shop computer desk (south-east of the shop floor).
+  // Shop computer desk (south-east of the shop floor). Top at y = 0.75.
   scene.add(box(2.6, 0.75, 1.0, COUNTER_MAT, 8.2, 0.38, 1.8));
-  const monitor = box(
-    0.8,
-    0.5,
-    0.06,
-    new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x3a8fc2, emissiveIntensity: 0.8 }),
+  // Monitor on a stand (base, neck, bezel and screen), facing south.
+  scene.add(box(0.36, 0.025, 0.26, furnitureDark, 8.2, 0.765, 1.6));
+  scene.add(box(0.06, 0.22, 0.05, furnitureDark, 8.2, 0.89, 1.65));
+  const monitorBezel = box(0.9, 0.55, 0.05, furnitureDark, 8.2, 1.22, 1.68);
+  monitorBezel.rotation.x = -0.12;
+  scene.add(monitorBezel);
+  const monitorScreen = box(
+    0.82,
+    0.47,
+    0.02,
+    createScreenUiMaterial({ hue: 215, seed: 11, orientation: 'landscape', layout: 'desktop' }),
     8.2,
-    1.25,
-    1.9,
+    1.22,
+    1.71,
   );
-  monitor.rotation.x = -0.15;
-  scene.add(monitor);
-  const deskKeyboard = box(
-    0.45,
-    0.03,
-    0.16,
-    new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 0.6 }),
-    8.2,
-    0.78,
-    2.05,
-  );
-  scene.add(deskKeyboard);
+  monitorScreen.rotation.x = -0.12;
+  scene.add(monitorScreen);
+  // Keyboard: base, 3 rows of 9 keycaps and a spacebar.
+  scene.add(box(0.62, 0.03, 0.26, furnitureDark, 8.05, 0.765, 2.0));
+  const keyAccent = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.45 });
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 9; col++) {
+      scene.add(
+        box(
+          0.055,
+          0.02,
+          0.05,
+          row === 0 && col === 0 ? keyAccent : furnitureLight,
+          8.05 + (col - 4) * 0.065,
+          0.79,
+          1.9 + row * 0.06,
+        ),
+      );
+    }
+  }
+  scene.add(box(0.3, 0.02, 0.055, furnitureMetal, 8.05, 0.79, 2.09));
+  // Mouse beside the keyboard: two-tone top and a scroll-wheel nub.
+  scene.add(box(0.09, 0.05, 0.15, furnitureLight, 8.75, 0.78, 2.0));
+  scene.add(box(0.09, 0.02, 0.07, furnitureDark, 8.75, 0.815, 1.97));
+  scene.add(box(0.02, 0.02, 0.035, furnitureMetal, 8.75, 0.82, 1.97));
   interactables.push({
     id: 'computer',
     kind: 'computer',
