@@ -1,4 +1,5 @@
 import { CATALOGUE } from './catalogue.js';
+import type { Customer } from './customers.js';
 
 export const STARTING_CASH = 250;
 export const STARTING_DAY = 1;
@@ -35,6 +36,7 @@ export interface GameState {
   shelves: ShelfSlot[];
   storage: StorageCrate[];
   carriedCrateId: string | null;
+  customers: Customer[];
 }
 
 export function createInitialState(): GameState {
@@ -58,5 +60,6 @@ export function createInitialState(): GameState {
     shelves,
     storage: [],
     carriedCrateId: null,
+    customers: [],
   };
 }

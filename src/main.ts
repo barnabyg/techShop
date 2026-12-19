@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { createInitialState, type GameState } from './core/state.js';
 import { carriedCrate, pickUpCrate, placeCrateAtShelf, stockLevel } from './core/inventory.js';
 import { productById } from './core/catalogue.js';
+import { MAX_CUSTOMERS, queuedCustomers, spawnCustomer, tickCustomers } from './core/customers.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
+import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import './style.css';
 
@@ -13,13 +15,15 @@ const promptEl = document.getElementById('prompt');
 const captureEl = document.getElementById('capture');
 const toastEl = document.getElementById('toast');
 const orderScreenEl = document.getElementById('order-screen');
+const queueEl = document.getElementById('queue');
 if (
   !(canvas instanceof HTMLCanvasElement) ||
   !hud ||
   !promptEl ||
   !captureEl ||
   !toastEl ||
-  !orderScreenEl
+  !orderScreenEl ||
+  !queueEl
 ) {
   throw new Error('Missing required DOM elements');
 }
@@ -29,6 +33,7 @@ const promptNode: HTMLElement = promptEl;
 const captureNode: HTMLElement = captureEl;
 const toastNode: HTMLElement = toastEl;
 const orderRoot: HTMLElement = orderScreenEl;
+const queueNode: HTMLElement = queueEl;
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -214,10 +219,42 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+const customerRenderer = new CustomerRenderer(scene);
+let spawnTimer = 0;
+let nextSpawnIn = 3;
+
+function renderQueue(): void {
+  const queued = queuedCustomers(state);
+  queueNode.textContent = '';
+  queueNode.classList.toggle('hidden', queued.length === 0);
+  if (queued.length === 0) return;
+  const heading = document.createElement('div');
+  heading.className = 'queue-heading';
+  heading.textContent = 'Till queue';
+  queueNode.append(heading);
+  queued.forEach((customer, index) => {
+    const row = document.createElement('div');
+    if (customer.patience < 10) row.className = 'queue-low';
+    const seconds = Math.ceil(customer.patience);
+    row.textContent = `${String(index + 1)}. ${customer.id} — ${String(seconds)}s`;
+    queueNode.append(row);
+  });
+}
+
 const clock = new THREE.Clock();
 function tick(): void {
   requestAnimationFrame(tick);
   const delta = Math.min(clock.getDelta(), 0.05);
+  spawnTimer += delta;
+  if (spawnTimer >= nextSpawnIn) {
+    spawnTimer = 0;
+    nextSpawnIn = 8 + Math.random() * 7;
+    if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, Math.random);
+  }
+  const customerEvents = tickCustomers(state, delta, Math.random);
+  if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
+  renderQueue();
+  customerRenderer.update(state);
   const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2;
   const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
   const right = new THREE.Vector3(-forward.z, 0, forward.x);

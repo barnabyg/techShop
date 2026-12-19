@@ -82,6 +82,30 @@ body {
   z-index: 10;
 }
 
+#queue {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  background: rgb(17 21 28 / 78%);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+#queue .queue-heading {
+  color: #b9c0c9;
+  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+#queue .queue-low {
+  color: #ff9d8a;
+}
+
 .order-screen {
   position: fixed;
   inset: 0;
