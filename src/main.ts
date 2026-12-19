@@ -402,9 +402,17 @@ function renderQueue(): void {
 }
 
 const clock = new THREE.Clock();
+/**
+ * Cap a frame's delta so a backgrounded tab cannot warp the day forward
+ * on return, but high enough that the game clock still tracks wall-clock
+ * time on slow (e.g. software-rendered headless) machines: a 0.05s cap
+ * made the game run at roughly half speed at ~10 fps, which also starved
+ * the e2e suite's wall-clock queue wait.
+ */
+const MAX_FRAME_DELTA_SECONDS = 0.25;
 function tick(): void {
   requestAnimationFrame(tick);
-  const delta = Math.min(clock.getDelta(), 0.05);
+  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
   for (const dayEvent of tickDay(state, delta)) {
     if (dayEvent.type === 'dayComplete') {
       showDaySummary(dayEvent.summary);
