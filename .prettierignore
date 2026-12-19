@@ -1,0 +1,3 @@
+# Pre-existing agent-guidance docs, committed before Prettier was added.
+docs/agents/
+package-lock.json
