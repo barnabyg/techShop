@@ -20,6 +20,7 @@ import {
   cachedBoxGeometry,
   cachedPlaneGeometry,
   disposeGroupContents,
+  makeWoodTexture,
 } from './textures.js';
 
 export interface Interactable {
@@ -83,16 +84,93 @@ export function textSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-const CRATE_MAT = new THREE.MeshStandardMaterial({ color: 0xa67c44, roughness: 0.85 });
-const CRATE_LID_MAT = new THREE.MeshStandardMaterial({ color: 0x8a6536, roughness: 0.85 });
+/**
+ * Wood for one crate. Created per crate (rather than shared module
+ * singletons) so disposeGroupContents can release the material and its
+ * texture when a refresh rebuilds the back-room crates, as it does for
+ * the per-build text sprites. Each seed gives a distinct grain.
+ */
+function crateWoodMaterial(seed: number, tint = 0xffffff): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    map: makeWoodTexture(seed),
+    color: tint,
+    roughness: 0.85,
+  });
+}
+
+/** Stencilled front label: product name and quantity on a pale board. */
+function crateFrontLabel(name: string, quantity: number): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#e9dfc6';
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = '#332612';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 496, 144);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 24, 464, 112);
+  // Deterministic speckle so the stencil reads as painted, not printed.
+  ctx.fillStyle = 'rgba(51,38,18,0.08)';
+  for (let i = 0; i < 24; i++) {
+    ctx.fillRect((i * 37 + 13) % 512, (i * 53 + 7) % 160, 4, 2);
+  }
+  ctx.fillStyle = '#2b2013';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let fontSize = 62;
+  ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  while (ctx.measureText(name.toUpperCase()).width > 440 && fontSize > 28) {
+    fontSize -= 4;
+    ctx.font = `bold ${String(fontSize)}px sans-serif`;
+  }
+  ctx.fillText(name.toUpperCase(), 256, 58);
+  ctx.font = 'bold 46px sans-serif';
+  ctx.fillText(`QTY ${String(quantity)}`, 256, 116);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  const mesh = new THREE.Mesh(
+    cachedPlaneGeometry(0.68, 0.22),
+    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9 }),
+  );
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
 /** A delivery crate for one product, base at local origin, ~0.9 m wide. */
 export function buildCrateVisual(productId: string, quantity: number): THREE.Group {
+  const product = productById(productId);
+  const bodyMat = crateWoodMaterial(21);
+  const lidMat = crateWoodMaterial(22, 0xd9c8ac);
+  const battenMat = crateWoodMaterial(23, 0xb8a68a);
+  const seamMat = new THREE.MeshStandardMaterial({ color: 0x2f2013, roughness: 1 });
   const group = new THREE.Group();
-  group.add(box(0.9, 0.65, 0.9, CRATE_MAT, 0, 0.33, 0));
-  group.add(box(0.96, 0.08, 0.96, CRATE_LID_MAT, 0, 0.68, 0));
-  const label = textSprite(`${productById(productId).name} x${String(quantity)}`);
-  label.position.set(0, 1.02, 0);
+  group.add(box(0.9, 0.65, 0.9, bodyMat, 0, 0.33, 0));
+  // Corner battens, proud of the body on both faces they straddle.
+  for (const x of [-0.43, 0.43]) {
+    for (const z of [-0.43, 0.43]) {
+      group.add(box(0.1, 0.65, 0.1, battenMat, x, 0.33, z));
+    }
+  }
+  // Horizontal rails between the corners, framing the front label.
+  for (const y of [0.13, 0.53]) {
+    group.add(box(0.76, 0.09, 0.04, battenMat, 0, y, 0.46));
+    group.add(box(0.76, 0.09, 0.04, battenMat, 0, y, -0.46));
+    group.add(box(0.04, 0.09, 0.76, battenMat, 0.46, y, 0));
+    group.add(box(0.04, 0.09, 0.76, battenMat, -0.46, y, 0));
+  }
+  // Dark lid seam, then the lid overhanging it.
+  group.add(box(0.94, 0.04, 0.94, seamMat, 0, 0.67, 0));
+  group.add(box(0.96, 0.08, 0.96, lidMat, 0, 0.73, 0));
+  const frontLabel = crateFrontLabel(product.name, quantity);
+  frontLabel.position.set(0, 0.33, 0.455);
+  group.add(frontLabel);
+  // Floating label retained for distance readability.
+  const label = textSprite(`${product.name} x${String(quantity)}`);
+  label.position.set(0, 1.09, 0);
   group.add(label);
   return group;
 }
