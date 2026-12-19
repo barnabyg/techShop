@@ -25,6 +25,11 @@ export interface PlaceCrateValue {
   readonly remainingInCrate: number;
   readonly shelfStock: number;
 }
+export interface PutDownValue {
+  readonly crateId: string;
+  readonly productId: string;
+  readonly quantity: number;
+}
 
 export type StockLevel = 'empty' | 'low' | 'partial' | 'full';
 
@@ -143,6 +148,29 @@ export function placeCrateAtShelf(state: GameState, shelfId: string): Result<Pla
   return {
     ok: true,
     value: { moved, remainingInCrate, shelfStock: shelf.stock },
+  };
+}
+
+/**
+ * Set a carried crate back down in storage without shelving any of it.
+ * The crate (including any remainder left after a partial restock) stays
+ * in `storage`, so it can be picked up again later. Without this there
+ * is no way to stop carrying a crate that cannot go on the shelf in
+ * front of the player — e.g. a full or wrong-product shelf.
+ */
+export function putDownCrate(state: GameState): Result<PutDownValue> {
+  if (state.carriedCrateId === null) {
+    return { ok: false, reason: 'You are not carrying a crate.' };
+  }
+  const crate = state.storage.find((entry) => entry.id === state.carriedCrateId);
+  if (!crate) {
+    state.carriedCrateId = null;
+    return { ok: false, reason: 'Carried crate is no longer in storage.' };
+  }
+  state.carriedCrateId = null;
+  return {
+    ok: true,
+    value: { crateId: crate.id, productId: crate.productId, quantity: crate.quantity },
   };
 }
 

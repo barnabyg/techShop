@@ -85,6 +85,11 @@ async function pressE(page: Page): Promise<void> {
   await page.keyboard.press('e');
 }
 
+async function pressQ(page: Page): Promise<void> {
+  await ensureLocked(page);
+  await page.keyboard.press('q');
+}
+
 test('full loop: order, carry, restock, serve, day rollover', async ({ page }) => {
   await page.goto('/?e2e=1');
   await expect(page.locator('#game')).toBeVisible();
@@ -118,7 +123,17 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   expect(state.carriedCrateId).not.toBeNull();
   await expect(page.locator('#hud')).toContainText('CarryingWireless Mouse x4');
 
-  await teleport(page, -7.5, -3.2);
+  // Put the crate back down (Q) instead of shelving it, then pick it up again.
+  await pressQ(page);
+  await expect(page.locator('#toast')).toContainText('Put down Wireless Mouse x4.');
+  state = await snapshot(page);
+  expect(state.carriedCrateId).toBeNull();
+  expect(state.storage).toHaveLength(1);
+  await teleport(page, -8, 5.3);
+  await pressE(page);
+  await expect(page.locator('#toast')).toContainText('Carrying Wireless Mouse x4.');
+
+  await teleport(page, -8.5, -3.6);
   await pressE(page);
   await expect(page.locator('#toast')).toContainText(
     'Restocked 4 Wireless Mouse(s). Crate emptied.',

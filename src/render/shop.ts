@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { GameState, ShelfSlot } from '../core/state.js';
+import {
+  shelfFrontPosition,
+  shelfPosition,
+  type GameState,
+  type ShelfSlot,
+} from '../core/state.js';
 import { productById } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import { buildProduct } from './products.js';
@@ -89,9 +94,8 @@ export function buildCrateVisual(productId: string, quantity: number): THREE.Gro
   return group;
 }
 
-/** Shop floor x: -10..10, z: -7..7. Back room is z > 3.5, entered via a central doorway. */
-export const SHELF_X = [-7.5, -2.5, 2.5, 7.5] as const;
-export const SHELF_Z = -4;
+/** Shop floor x: -10..10, z: -7..7. Back room is z > 3.5, entered via a central doorway.
+ * Shelf bays come from SHELF_POSITIONS in core/state.ts — one per product. */
 
 export function buildShop(state: GameState): ShopBuild {
   const scene = new THREE.Scene();
@@ -118,13 +122,6 @@ export function buildShop(state: GameState): ShopBuild {
     light.position.set(x, 3.1, -2);
     scene.add(light);
   }
-  // Warm accent lights over each shelf bay so stocked products read clearly.
-  for (const x of SHELF_X) {
-    const accent = new THREE.PointLight(0xffe6b8, 6, 6, 1.8);
-    accent.position.set(x, 2.6, -3.2);
-    scene.add(accent);
-  }
-
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), FLOOR);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
@@ -161,8 +158,7 @@ export function buildShop(state: GameState): ShopBuild {
     statusMat: THREE.MeshStandardMaterial;
   }[] = [];
   state.shelves.forEach((slot, index) => {
-    const x = SHELF_X[index % SHELF_X.length] ?? 0;
-    const z = SHELF_Z;
+    const { x, z } = shelfPosition(index);
     scene.add(box(2.4, 1.9, 0.08, SHELF_MAT, x, 0.95, z - 0.3)); // back panel
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x - 1.16, 0.95, z)); // side posts
     scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x + 1.16, 0.95, z));
@@ -181,7 +177,7 @@ export function buildShop(state: GameState): ShopBuild {
       id: `shelf:${slot.id}`,
       kind: 'shelf',
       label: `Shelf — ${productById(slot.productId).name}`,
-      position: new THREE.Vector3(x, 1.2, z + 0.6),
+      position: new THREE.Vector3(shelfFrontPosition(index).x, 1.2, shelfFrontPosition(index).z),
       radius: 2.2,
     });
     colliders.push({ minX: x - 1.2, maxX: x + 1.2, minZ: z - 0.35, maxZ: z + 0.35 });

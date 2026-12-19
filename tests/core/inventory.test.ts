@@ -5,6 +5,7 @@ import {
   pickUpCrate,
   placeCrateAtShelf,
   placeOrder,
+  putDownCrate,
   setSellPrice,
   stockLevel,
 } from '../../src/core/inventory.js';
@@ -175,6 +176,47 @@ describe('pickUpCrate and placeCrateAtShelf', () => {
     pickUpCrate(state, second.id);
     expect(placeCrateAtShelf(state, shelfOf(state, 'mouse').id).ok).toBe(false);
     expect(carriedCrate(state)?.quantity).toBe(2);
+  });
+});
+
+describe('putDownCrate', () => {
+  it('returns a carried crate to storage untouched and clears carrying', () => {
+    const state = createInitialState();
+    placeOrder(state, [{ productId: 'mouse', quantity: 4 }]);
+    const crate = state.storage[0];
+    if (!crate) throw new Error('expected crate');
+    pickUpCrate(state, crate.id);
+    const result = putDownCrate(state);
+    expect(result).toMatchObject({
+      ok: true,
+      value: { crateId: crate.id, productId: 'mouse', quantity: 4 },
+    });
+    expect(state.carriedCrateId).toBeNull();
+    expect(state.storage).toEqual([{ id: crate.id, productId: 'mouse', quantity: 4 }]);
+    expect(shelfOf(state, 'mouse').stock).toBe(0);
+  });
+
+  it('keeps a partial restock remainder and can be picked up again', () => {
+    const state = createInitialState();
+    placeOrder(state, [{ productId: 'mouse', quantity: 10 }]);
+    const crate = state.storage[0];
+    if (!crate) throw new Error('expected crate');
+    pickUpCrate(state, crate.id);
+    placeCrateAtShelf(state, shelfOf(state, 'mouse').id); // moves 8, leaves 2
+    expect(putDownCrate(state).ok).toBe(true);
+    expect(carriedCrate(state)).toBeNull();
+    expect(state.storage).toHaveLength(1);
+    expect(state.storage[0]?.quantity).toBe(2);
+    expect(pickUpCrate(state, crate.id).ok).toBe(true);
+    expect(carriedCrate(state)?.quantity).toBe(2);
+  });
+
+  it('refuses when not carrying, without changing storage', () => {
+    const state = createInitialState();
+    placeOrder(state, [{ productId: 'mouse', quantity: 4 }]);
+    expect(putDownCrate(state).ok).toBe(false);
+    expect(state.carriedCrateId).toBeNull();
+    expect(state.storage).toHaveLength(1);
   });
 });
 
