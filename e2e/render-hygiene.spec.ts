@@ -17,8 +17,10 @@ interface Handle {
   state: {
     customers: Record<string, unknown>[];
     shelves: { stock: number }[];
+    prices: Record<string, number>;
     cash: number;
   };
+  refresh(): void;
   teleport(x: number, z: number): void;
   rendererInfo: RendererInfo;
 }
@@ -131,6 +133,61 @@ test('customer geometry and textures return to a stable baseline', async ({ page
   for (const batch of [1, 2]) {
     await runCustomerBatch(page, batch);
     expect(await settledRendererInfo(page)).toEqual(baseline);
+  }
+});
+
+/**
+ * Set every shelf's stock (and optionally nudge a price), refresh the shop
+ * meshes and read renderer stats a few frames later, with the camera on
+ * the shop floor so every shelf bay is drawn.
+ */
+async function shelvesAt(page: Page, stock: number, priceBump: number): Promise<RendererInfo> {
+  return page.evaluate(
+    async ({ stock, priceBump }) => {
+      const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+      if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+      const frame = (): Promise<void> =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            resolve();
+          });
+        });
+      handle.state.customers = [];
+      for (const slot of handle.state.shelves) slot.stock = stock;
+      handle.state.prices.mouse = 12 + priceBump;
+      handle.refresh();
+      handle.teleport(0, 2.5);
+      for (;;) {
+        handle.state.customers = [];
+        await frame();
+        await frame();
+        await frame();
+        if (handle.state.customers.length === 0) {
+          const info = handle.rendererInfo;
+          return { geometries: info.geometries, textures: info.textures };
+        }
+      }
+    },
+    { stock, priceBump },
+  );
+}
+
+test('shelf geometry and textures stay bounded across stock and price refreshes', async ({
+  page,
+}) => {
+  await openShop(page);
+  // Warm-up: shared customer geometry (a spawn can land mid-test) and
+  // every product shape and shelf texture upload once here.
+  await runCustomerBatch(page, 0);
+  await shelvesAt(page, 8, 0);
+  await shelvesAt(page, 3, 0);
+  const baseline = await shelvesAt(page, 8, 0);
+
+  for (const round of [1, 2, 3]) {
+    await shelvesAt(page, 3, round);
+    await shelvesAt(page, 0, round);
+    await shelvesAt(page, 8, round);
+    expect(await shelvesAt(page, 8, 0)).toEqual(baseline);
   }
 });
 
