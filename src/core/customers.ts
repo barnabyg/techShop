@@ -110,16 +110,24 @@ export function decidePick(state: GameState, slot: ShelfSlot, rng: RandomSource)
 }
 
 /**
+ * Price multiplier on pick chance: 1 at or below the default sell price,
+ * falling 1.2 per unit of price ratio above it, floored at 0.05.
+ */
+export function priceDemandFactor(state: GameState, productId: string): number {
+  const product = productById(productId);
+  const current = state.prices[product.id] ?? product.defaultSellPrice;
+  const ratio = current / product.defaultSellPrice;
+  return Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
+}
+
+/**
  * One pick roll, classified. A failed roll that would have succeeded on a
  * full shelf is blamed on low stock; one that would fail even when full
  * is blamed on price (#28). Uses exactly one rng draw when in stock.
  */
 export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource): PickOutcome {
   if (slot.stock <= 0) return 'out-of-stock';
-  const product = productById(slot.productId);
-  const current = state.prices[product.id] ?? product.defaultSellPrice;
-  const ratio = current / product.defaultSellPrice;
-  const priceFactor = Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
+  const priceFactor = priceDemandFactor(state, slot.productId);
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
   const roll = rng();
   if (roll < priceFactor * stockFactor) return 'pick';
