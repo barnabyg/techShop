@@ -95,6 +95,13 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await expect(page.locator('#game')).toBeVisible();
   await expect(page.locator('#hud')).toContainText('Cash£250.00');
 
+  // The simulation is paused behind the click-to-capture prompt (#25):
+  // no day time passes and no customers arrive before the player clicks in.
+  await page.waitForTimeout(1_500);
+  let paused = await snapshot(page);
+  expect(paused.dayTimeSeconds).toBe(0);
+  expect(paused.reputation).toBe(3);
+
   // Capture the pointer lock by clicking the shop.
   await page.mouse.click(640, 360);
   await expectPointerLocked(page);
@@ -108,6 +115,10 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await mouseRow.locator('input[aria-label="Wireless Mouse quantity"]').fill('4');
   await mouseRow.locator('button.order-place').click();
   await expect(page.locator('.order-message')).toContainText('Ordered 4 x Wireless Mouse');
+  // The day clock is also frozen while the ordering screen is open (#25).
+  paused = await snapshot(page);
+  await page.waitForTimeout(1_000);
+  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
   let state = await snapshot(page);
   expect(state.cash).toBeCloseTo(250 - 4 * 8);
   expect(state.storage).toHaveLength(1);
@@ -162,6 +173,9 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await page.locator('.checkout-pay').click();
   await expect(page.locator('#toast')).toContainText('Sale complete:');
   expect((await snapshot(page)).cash).toBeGreaterThan(cashBeforeSale);
+
+  // Back in the shop after paying (the clock is paused behind the checkout screen).
+  await ensureLocked(page);
 
   // 4. Roll the day over (fixture: jump the day clock to the last half second)
   // and confirm the summary, the new day, and the day-close autosave.

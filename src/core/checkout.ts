@@ -1,4 +1,4 @@
-import { productById } from './catalogue.js';
+import { isTierUnlocked, latchTierUnlocks, productById } from './catalogue.js';
 import { queuedCustomers, type BasketItem, type Customer } from './customers.js';
 import type { GameState } from './state.js';
 import type { Result } from './inventory.js';
@@ -9,7 +9,7 @@ export const MAX_REPUTATION = 5;
 export const CHECKOUT_REP_PROMPT = 0.2;
 export const CHECKOUT_REP_STANDARD = 0.1;
 export const PATIENCE_TIMEOUT_REP_PENALTY = -0.2;
-/** Reputation lost per second while any shelf is empty. */
+/** Reputation lost per second while any shelf of an unlocked tier is empty. */
 export const EMPTY_SHELF_DRAG_PER_SECOND = 0.002;
 
 export interface BasketLine {
@@ -76,6 +76,7 @@ export function checkoutCustomer(state: GameState, customerId?: string): Result<
   state.salesTodayUnits += units;
   state.reputation = clampReputation(state.reputation + reputationDelta);
   state.customers = state.customers.filter((customer) => customer.id !== front.id);
+  latchTierUnlocks(state);
   return {
     ok: true,
     value: {
@@ -100,10 +101,18 @@ export function applyPatienceDeparture(state: GameState, customerId: string): nu
   return PATIENCE_TIMEOUT_REP_PENALTY;
 }
 
-/** Decay reputation while any shelf is empty. Returns the delta applied. */
+/**
+ * Decay reputation while any shelf the player can stock is empty. Shelves
+ * of locked tiers are ignored (#25): the player cannot fill them, so they
+ * must not penalise a shop whose stockable shelves are all full.
+ * Returns the delta applied.
+ */
 export function applyEmptyShelfDrag(state: GameState, dt: number): number {
   if (dt <= 0) return 0;
-  if (!state.shelves.some((slot) => slot.stock <= 0)) return 0;
+  const emptyStockable = state.shelves.some(
+    (slot) => slot.stock <= 0 && isTierUnlocked(state, productById(slot.productId).tier),
+  );
+  if (!emptyStockable) return 0;
   const delta = -EMPTY_SHELF_DRAG_PER_SECOND * dt;
   state.reputation = clampReputation(state.reputation + delta);
   return delta;
