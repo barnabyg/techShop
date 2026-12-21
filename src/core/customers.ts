@@ -33,7 +33,20 @@ export interface Waypoint {
   readonly x: number;
   readonly z: number;
   readonly shelfId?: string;
+  /** A shelf the customer only browses: they may impulse-pick there (#28). */
+  readonly browse?: boolean;
 }
+
+/**
+ * Chance a customer considers buying from a shelf they are only browsing
+ * (#28). The ordinary price and stock rules then still apply, so basket
+ * sizes vary without bypassing pricing.
+ */
+export const IMPULSE_PICK_CHANCE = 0.3;
+
+/** Why a pick attempt failed, or `pick` when it succeeded. */
+export type PickOutcome = 'pick' | 'out-of-stock' | 'price' | 'low-stock';
+export type DepartureReason = 'out-of-stock' | 'price' | 'low-stock' | 'patience';
 
 export interface Customer {
   readonly id: string;
@@ -71,7 +84,9 @@ export type CustomerEvent =
   | {
       readonly type: 'left';
       readonly customerId: string;
-      readonly reason: 'out-of-stock' | 'price' | 'patience';
+      readonly reason: DepartureReason;
+      /** The wanted product, for stock and price walk-outs. */
+      readonly productId?: string;
     };
 
 function nextCustomerId(state: GameState): string {
@@ -91,13 +106,24 @@ function nextCustomerId(state: GameState): string {
  * expensive items are less likely, plentiful stock is more likely.
  */
 export function decidePick(state: GameState, slot: ShelfSlot, rng: RandomSource): boolean {
-  if (slot.stock <= 0) return false;
+  return pickOutcome(state, slot, rng) === 'pick';
+}
+
+/**
+ * One pick roll, classified. A failed roll that would have succeeded on a
+ * full shelf is blamed on low stock; one that would fail even when full
+ * is blamed on price (#28). Uses exactly one rng draw when in stock.
+ */
+export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource): PickOutcome {
+  if (slot.stock <= 0) return 'out-of-stock';
   const product = productById(slot.productId);
   const current = state.prices[product.id] ?? product.defaultSellPrice;
   const ratio = current / product.defaultSellPrice;
   const priceFactor = Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
-  return rng() < priceFactor * stockFactor;
+  const roll = rng();
+  if (roll < priceFactor * stockFactor) return 'pick';
+  return roll < priceFactor ? 'low-stock' : 'price';
 }
 
 export function spawnCustomer(
@@ -136,7 +162,9 @@ export function spawnCustomer(
   const browseCount = 1 + Math.floor(rng() * 2); // 1-2 other shelves
   const waypoints: Waypoint[] = [{ ...DOORWAY }];
   for (const index of otherIndices.slice(0, browseCount)) {
-    waypoints.push({ ...shelfFrontPosition(index) });
+    const slot = state.shelves[index];
+    if (!slot) continue;
+    waypoints.push({ ...shelfFrontPosition(index), shelfId: slot.id, browse: true });
   }
   waypoints.push({
     ...shelfFrontPosition(state.shelves.indexOf(wantedShelf)),
@@ -242,6 +270,13 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
             customer.wantedProductId;
         if (isWantedShelf && !customer.pickAttempted) {
           attemptPickWithRng(state, customer, rng, events);
+        } else if (
+          waypoint?.browse === true &&
+          customer.waypointIndex < customer.waypoints.length - 1
+        ) {
+          attemptImpulsePick(state, customer, waypoint, rng, events);
+          customer.waypointIndex += 1;
+          if (customer.phase === 'entering') customer.phase = 'browsing';
         } else if (customer.waypointIndex < customer.waypoints.length - 1) {
           customer.waypointIndex += 1;
           if (customer.phase === 'entering') customer.phase = 'browsing';
@@ -297,21 +332,46 @@ function attemptPickWithRng(
 ): void {
   customer.pickAttempted = true;
   const slot = state.shelves.find((entry) => entry.productId === customer.wantedProductId);
-  if (!slot || slot.stock <= 0) {
+  const outcome: PickOutcome = slot ? pickOutcome(state, slot, rng) : 'out-of-stock';
+  if (outcome === 'pick' && slot) {
+    takeUnit(customer, slot);
+    events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
+  } else if (customer.basket.length === 0) {
     customer.phase = 'leaving';
-    events.push({ type: 'left', customerId: customer.id, reason: 'out-of-stock' });
+    events.push({
+      type: 'left',
+      customerId: customer.id,
+      reason: outcome === 'pick' ? 'out-of-stock' : outcome,
+      productId: customer.wantedProductId,
+    });
     return;
   }
-  if (!decidePick(state, slot, rng)) {
-    customer.phase = 'leaving';
-    events.push({ type: 'left', customerId: customer.id, reason: 'price' });
-    return;
-  }
-  slot.stock -= 1;
-  customer.basket.push({ productId: slot.productId, quantity: 1 });
+  // Missing the wanted item with impulse items in hand: still pay for those.
   customer.queueIndex = state.customers.filter(
     (entry) => entry.phase === 'queued' || entry.phase === 'toQueue',
   ).length;
   customer.phase = 'toQueue';
+}
+
+function takeUnit(customer: Customer, slot: ShelfSlot): void {
+  slot.stock -= 1;
+  const line = customer.basket.find((item) => item.productId === slot.productId);
+  if (line) line.quantity += 1;
+  else customer.basket.push({ productId: slot.productId, quantity: 1 });
+}
+
+/** Optional pick at a browsed shelf; failure is silent (they keep browsing). */
+function attemptImpulsePick(
+  state: GameState,
+  customer: Customer,
+  waypoint: Waypoint,
+  rng: RandomSource,
+  events: CustomerEvent[],
+): void {
+  const slot = state.shelves.find((entry) => entry.id === waypoint.shelfId);
+  if (!slot || slot.stock <= 0) return;
+  if (rng() >= IMPULSE_PICK_CHANCE) return;
+  if (pickOutcome(state, slot, rng) !== 'pick') return;
+  takeUnit(customer, slot);
   events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
 }

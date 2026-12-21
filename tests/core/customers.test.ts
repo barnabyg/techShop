@@ -134,6 +134,7 @@ describe('tickCustomers', () => {
       type: 'left',
       customerId: customer.id,
       reason: 'out-of-stock',
+      productId: 'headset',
     });
     expect(customer.basket).toEqual([]);
   });
@@ -268,5 +269,87 @@ describe('customer pathing over a simulated day', () => {
     expect(unserved.length).toBeGreaterThan(10);
     // Only those still mid-visit when each simulated day ends may remain.
     expect(walkedOut.length).toBeGreaterThanOrEqual(unserved.length - 3 * MAX_CUSTOMERS);
+  });
+});
+
+describe('multi-item baskets (#28)', () => {
+  it('a customer can pick from browsed shelves and leave with several items', () => {
+    const state = createInitialState();
+    for (const slot of state.shelves) slot.stock = 8;
+    // Always-low rolls: every browse shelf passes the impulse and pick checks.
+    const rng: RandomSource = () => 0.01;
+    const customer = spawnCustomer(state, rng, 'cable');
+    const browsed = customer.waypoints
+      .map((waypoint) => waypoint.shelfId)
+      .filter((id): id is string => id !== undefined && id !== 'shelf-3');
+    expect(browsed.length).toBeGreaterThanOrEqual(1);
+    const events = tickUntil(state, () => customer.phase === 'queued', rng);
+    const units = customer.basket.reduce((sum, item) => sum + item.quantity, 0);
+    expect(units).toBeGreaterThan(1);
+    expect(units).toBe(1 + browsed.length);
+    expect(events.filter((event) => event.type === 'picked')).toHaveLength(units);
+    for (const item of customer.basket) {
+      expect(stockOf(state, item.productId)).toBe(8 - item.quantity);
+    }
+    const sale = checkoutCustomer(state);
+    expect(sale.ok && sale.value.units).toBe(units);
+  });
+
+  it('browsed shelves obey stock: an empty browse shelf is never picked', () => {
+    const state = createInitialState();
+    setStock(state, 'cable', 8);
+    const rng: RandomSource = () => 0.01;
+    const customer = spawnCustomer(state, rng, 'cable');
+    tickUntil(state, () => customer.phase === 'queued', rng);
+    expect(customer.basket).toEqual([{ productId: 'cable', quantity: 1 }]);
+  });
+
+  it('a customer with impulse items still queues when the wanted item is out of stock', () => {
+    const state = createInitialState();
+    for (const slot of state.shelves) slot.stock = 8;
+    setStock(state, 'cable', 0);
+    const rng: RandomSource = () => 0.01;
+    const customer = spawnCustomer(state, rng, 'cable');
+    const events = tickUntil(state, () => customer.phase === 'queued', rng);
+    expect(customer.phase).toBe('queued');
+    expect(customer.basket.length).toBeGreaterThan(0);
+    expect(events.some((event) => event.type === 'left')).toBe(false);
+  });
+});
+
+describe('departure reasons (#28)', () => {
+  function departWith(stock: number, priceMultiplier: number, roll: number): CustomerEvent[] {
+    const state = createInitialState();
+    setStock(state, 'cable', stock);
+    const cable = CATALOGUE.find((product) => product.id === 'cable');
+    if (!cable) throw new Error('missing cable');
+    state.prices.cable = cable.defaultSellPrice * priceMultiplier;
+    // Browse shelves are empty, so the only meaningful roll is the wanted pick.
+    const customer = spawnCustomer(state, createSeededRandom(1), 'cable');
+    return tickUntil(
+      state,
+      () => customer.phase === 'leaving',
+      () => roll,
+    );
+  }
+
+  it('reports out-of-stock with the product when the shelf is empty', () => {
+    expect(departWith(0, 1, 0.01)).toContainEqual(
+      expect.objectContaining({ type: 'left', reason: 'out-of-stock', productId: 'cable' }),
+    );
+  });
+
+  it('reports low-stock when the price is fair but the shelf is nearly empty', () => {
+    // Default price: price factor 1, 1/8 stock gives pick chance 0.475.
+    expect(departWith(1, 1, 0.9)).toContainEqual(
+      expect.objectContaining({ type: 'left', reason: 'low-stock', productId: 'cable' }),
+    );
+  });
+
+  it('reports price when a full shelf is overpriced', () => {
+    // 1.5x default: price factor 0.4 at full stock.
+    expect(departWith(8, 1.5, 0.9)).toContainEqual(
+      expect.objectContaining({ type: 'left', reason: 'price', productId: 'cable' }),
+    );
   });
 });

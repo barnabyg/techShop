@@ -76,6 +76,8 @@ function simulateStockedDay(
   stockPerShelf: number,
 ): {
   served: number;
+  /** Units sold at the till; baskets can hold several items (#28). */
+  servedUnits: number;
   cashBeforeRollover: number;
   summarySalesUnits: number;
 } {
@@ -85,6 +87,7 @@ function simulateStockedDay(
   let spawnTimer = 0;
   let nextSpawnIn = FIRST_SPAWN_SECONDS;
   let served = 0;
+  let servedUnits = 0;
   let summarySalesUnits = -1;
   for (let elapsed = 0; elapsed < DAY_LENGTH_SECONDS; elapsed += 0.5) {
     for (const event of tickDay(state, 0.5)) {
@@ -104,10 +107,11 @@ function simulateStockedDay(
       const result = checkoutCustomer(state);
       if (!result.ok) break;
       served += 1;
+      servedUnits += result.value.units;
     }
     applyEmptyShelfDrag(state, 0.5);
   }
-  return { served, cashBeforeRollover: state.cash, summarySalesUnits };
+  return { served, servedUnits, cashBeforeRollover: state.cash, summarySalesUnits };
 }
 
 describe('simulated stocked day', () => {
@@ -115,7 +119,7 @@ describe('simulated stocked day', () => {
     for (const seed of [1, 2, 42]) {
       const result = simulateStockedDay(seed, 2);
       expect(result.served).toBeGreaterThanOrEqual(3);
-      expect(result.summarySalesUnits).toBe(result.served);
+      expect(result.summarySalesUnits).toBe(result.servedUnits);
       expect(result.cashBeforeRollover).toBeGreaterThan(250);
     }
   });
