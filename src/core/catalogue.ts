@@ -128,25 +128,63 @@ export const CATALOGUE: readonly Product[] = [
   },
 ];
 
-/** The cash/reputation pair tier unlocks are judged on. */
+/**
+ * What tier unlocks are judged on: live cash/reputation, plus the tiers
+ * already earned. Unlocks are latched (#25) — once a threshold is met the
+ * tier stays unlocked even when spending or bad service later drops cash
+ * or reputation below it — so `unlocked` is the persistent record.
+ */
 export interface TierUnlockState {
   readonly cash: number;
   readonly reputation: number;
+  readonly unlockedTiers?: readonly Tier[];
 }
 
-/**
- * Tier 1 is always unlocked. Higher tiers need BOTH the cash and the
- * reputation threshold from TIERS. Lives here (not in day.ts) so
- * customers.ts and day.ts can both import it without a cycle.
- */
-export function isTierUnlocked(state: TierUnlockState, tier: Tier): boolean {
+/** Whether current cash AND reputation meet the tier's threshold from TIERS. */
+export function meetsTierThreshold(
+  state: Pick<TierUnlockState, 'cash' | 'reputation'>,
+  tier: Tier,
+): boolean {
   const info = TIERS.find((entry) => entry.tier === tier);
   if (!info || info.unlock === null) return true;
   return state.cash >= info.unlock.cash && state.reputation >= info.unlock.reputation;
 }
 
+/**
+ * Tier 1 is always unlocked. A higher tier is unlocked once it has been
+ * latched, or while its threshold is met right now (so a threshold reached
+ * between latch points still counts). Lives here (not in day.ts) so
+ * customers.ts and day.ts can both import it without a cycle.
+ */
+export function isTierUnlocked(state: TierUnlockState, tier: Tier): boolean {
+  if (state.unlockedTiers?.includes(tier)) return true;
+  return meetsTierThreshold(state, tier);
+}
+
 export function unlockedTiers(state: TierUnlockState): Tier[] {
   return TIERS.filter((entry) => isTierUnlocked(state, entry.tier)).map((entry) => entry.tier);
+}
+
+/**
+ * Record every tier whose threshold is met now, so it stays unlocked.
+ * Call wherever cash or reputation may have crossed a threshold before it
+ * can fall again: each day tick, after checkout and before an order spends
+ * cash. Returns the tiers newly latched by this call.
+ */
+export function latchTierUnlocks(state: {
+  cash: number;
+  reputation: number;
+  unlockedTiers: Tier[];
+}): Tier[] {
+  const latched: Tier[] = [];
+  for (const entry of TIERS) {
+    if (state.unlockedTiers.includes(entry.tier)) continue;
+    if (!meetsTierThreshold(state, entry.tier)) continue;
+    state.unlockedTiers.push(entry.tier);
+    latched.push(entry.tier);
+  }
+  if (latched.length > 0) state.unlockedTiers.sort((a, b) => a - b);
+  return latched;
 }
 
 export function productById(id: string): Product {

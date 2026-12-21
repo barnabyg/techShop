@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE, productById } from '../../src/core/catalogue.js';
+import { CATALOGUE, isTierUnlocked, productById } from '../../src/core/catalogue.js';
 import {
   deserializeSave,
   loadGame,
@@ -94,6 +94,48 @@ describe('serializeSave / deserializeSave round-trip', () => {
     const restored = deserializeSave(JSON.stringify(payload));
     expect(restored?.shelves).toHaveLength(CATALOGUE.length);
     expect(restored?.shelves.some((slot) => slot.productId === 'laptop')).toBe(true);
+  });
+});
+
+describe('latched tier unlocks in saves (#25)', () => {
+  it('restores latched tiers even when saved cash and reputation are below the thresholds', () => {
+    const state = createInitialState();
+    state.unlockedTiers = [1, 2, 3];
+    state.cash = 40;
+    state.reputation = 1;
+    const payload = JSON.parse(serializeSave(state)) as Record<string, unknown>;
+    expect(payload.unlockedTiers).toEqual([1, 2, 3]);
+    const restored = deserializeSave(JSON.stringify(payload));
+    expect(restored?.unlockedTiers).toEqual([1, 2, 3]);
+    expect(restored && isTierUnlocked(restored, 3)).toBe(true);
+  });
+
+  it('loads a version-1 save that predates the field, deriving tiers from cash and reputation', () => {
+    const state = createInitialState();
+    state.cash = 2000;
+    state.reputation = 4;
+    const payload = JSON.parse(serializeSave(state)) as Record<string, unknown>;
+    delete payload.unlockedTiers;
+    expect(payload.version).toBe(1);
+    const restored = deserializeSave(JSON.stringify(payload));
+    expect(restored?.unlockedTiers).toEqual([1, 2, 3]);
+  });
+
+  it('keeps tiers from an older version-1 save that wrote live unlocks alongside the latch', () => {
+    // Saves written before #25 stored the live unlocks; they are honoured
+    // as earned and merged with whatever the restored cash/rep now meets.
+    const state = createInitialState();
+    state.cash = 600;
+    state.reputation = 3;
+    const payload = JSON.parse(serializeSave(state)) as Record<string, unknown>;
+    payload.unlockedTiers = [1, 3];
+    expect(deserializeSave(JSON.stringify(payload))?.unlockedTiers).toEqual([1, 2, 3]);
+  });
+
+  it('ignores unknown tier values and always includes Tier 1', () => {
+    const payload = JSON.parse(serializeSave(createInitialState())) as Record<string, unknown>;
+    payload.unlockedTiers = [7, 'x', 2];
+    expect(deserializeSave(JSON.stringify(payload))?.unlockedTiers).toEqual([1, 2]);
   });
 });
 

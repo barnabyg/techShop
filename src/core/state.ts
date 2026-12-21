@@ -1,4 +1,4 @@
-import { CATALOGUE } from './catalogue.js';
+import { CATALOGUE, type Tier } from './catalogue.js';
 import type { Customer } from './customers.js';
 
 export const STARTING_CASH = 250;
@@ -87,6 +87,11 @@ export interface GameState {
   dayStartReputation: number;
   /** Set by the rent logic in tickDay when cash falls below zero. */
   bankrupt: boolean;
+  /**
+   * Tiers earned so far, ascending. Latched (#25): a tier is added the
+   * first time its cash+reputation threshold is met and is never removed.
+   */
+  unlockedTiers: Tier[];
 }
 
 export function createInitialState(): GameState {
@@ -116,5 +121,6 @@ export function createInitialState(): GameState {
     dayTimeSeconds: 0,
     dayStartReputation: STARTING_REPUTATION,
     bankrupt: false,
+    unlockedTiers: [1],
   };
 }

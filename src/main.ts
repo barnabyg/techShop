@@ -24,6 +24,7 @@ import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
 import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
 import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
+import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
 import './style.css';
 
@@ -457,9 +458,8 @@ const clock = new THREE.Clock();
  * the e2e suite's wall-clock queue wait.
  */
 const MAX_FRAME_DELTA_SECONDS = 0.25;
-function tick(): void {
-  requestAnimationFrame(tick);
-  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
+/** Advance the headless simulation one frame; skipped while paused (#25). */
+function simulate(delta: number): void {
   for (const dayEvent of tickDay(state, delta)) {
     if (dayEvent.type === 'dayComplete') {
       showDaySummary(dayEvent.summary);
@@ -468,7 +468,6 @@ function tick(): void {
       toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
     }
   }
-  if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   autosaveTimer += delta;
   if (autosaveTimer >= AUTOSAVE_INTERVAL_SECONDS) {
     autosaveTimer = 0;
@@ -492,6 +491,20 @@ function tick(): void {
   }
   if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
   applyEmptyShelfDrag(state, delta);
+}
+
+function tick(): void {
+  requestAnimationFrame(tick);
+  // Always read the clock so resuming after a pause does not jump ahead.
+  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
+  const paused = isSimulationPaused({
+    pointerLocked: document.pointerLockElement === gameCanvas,
+    orderScreenOpen: orderScreen.isOpen,
+    checkoutScreenOpen: checkoutScreen.isOpen,
+    daySummaryOpen: summaryOpen,
+  });
+  if (!paused) simulate(delta);
+  if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   renderQueue();
   customerRenderer.update(state);
   const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2;
