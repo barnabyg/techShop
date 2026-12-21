@@ -11,29 +11,58 @@ function colourFor(customerId: string): number {
   return PALETTE[hash % PALETTE.length] ?? 0x3a6ea5;
 }
 
+/*
+ * Geometry and materials are shared by every customer (#30): ~40 customers
+ * a day each allocating their own would grow GPU memory all session. They
+ * live for the page's lifetime and are never disposed.
+ */
+const BODY_GEOMETRY = new THREE.CapsuleGeometry(0.27, 0.65, 6, 12);
+const HEAD_GEOMETRY = new THREE.SphereGeometry(0.18, 16, 12);
+const LEG_GEOMETRY = new THREE.BoxGeometry(0.14, 0.55, 0.16);
+const HEAD_MATERIAL = new THREE.MeshStandardMaterial({ color: 0xe8c39e, roughness: 0.6 });
+const LEG_MATERIAL = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.8 });
+const BODY_MATERIALS = new Map(
+  PALETTE.map((colour) => [
+    colour,
+    new THREE.MeshStandardMaterial({ color: colour, roughness: 0.7 }),
+  ]),
+);
+
+function bodyMaterialFor(customerId: string): THREE.MeshStandardMaterial {
+  const colour = colourFor(customerId);
+  let material = BODY_MATERIALS.get(colour);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.7 });
+    BODY_MATERIALS.set(colour, material);
+  }
+  return material;
+}
+
 export function buildCustomerVisual(customer: Customer): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: colourFor(customer.id),
-    roughness: 0.7,
-  });
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 0.65, 6, 12), bodyMat);
+  const body = new THREE.Mesh(BODY_GEOMETRY, bodyMaterialFor(customer.id));
   body.position.y = 0.95;
   body.castShadow = true;
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.18, 16, 12),
-    new THREE.MeshStandardMaterial({ color: 0xe8c39e, roughness: 0.6 }),
-  );
+  const head = new THREE.Mesh(HEAD_GEOMETRY, HEAD_MATERIAL);
   head.position.y = 1.72;
   head.castShadow = true;
-  const legMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.8 });
-  const legGeo = new THREE.BoxGeometry(0.14, 0.55, 0.16);
-  const leftLeg = new THREE.Mesh(legGeo, legMat);
+  const leftLeg = new THREE.Mesh(LEG_GEOMETRY, LEG_MATERIAL);
   leftLeg.position.set(-0.13, 0.28, 0);
-  const rightLeg = new THREE.Mesh(legGeo, legMat);
+  const rightLeg = new THREE.Mesh(LEG_GEOMETRY, LEG_MATERIAL);
   rightLeg.position.set(0.13, 0.28, 0);
   group.add(body, head, leftLeg, rightLeg);
   return group;
+}
+
+/**
+ * Patience sprites are per-customer (their canvas texture holds the text),
+ * so release the material and texture. The sprite geometry is three.js's
+ * shared module-level quad and must not be disposed.
+ */
+function disposeSprite(sprite: THREE.Sprite): void {
+  sprite.removeFromParent();
+  sprite.material.map?.dispose();
+  sprite.material.dispose();
 }
 
 interface VisualEntry {
@@ -52,6 +81,7 @@ export class CustomerRenderer {
     const alive = new Set(state.customers.map((customer) => customer.id));
     for (const [id, entry] of this.visuals) {
       if (!alive.has(id)) {
+        if (entry.patienceSprite) disposeSprite(entry.patienceSprite);
         this.scene.remove(entry.group);
         this.visuals.delete(id);
       }
@@ -72,7 +102,7 @@ export class CustomerRenderer {
       if (customer.phase === 'queued') {
         const seconds = Math.ceil(customer.patience);
         if (entry.patienceSprite === null || entry.lastPatienceSecond !== seconds) {
-          if (entry.patienceSprite) entry.group.remove(entry.patienceSprite);
+          if (entry.patienceSprite) disposeSprite(entry.patienceSprite);
           const sprite = textSprite(`${String(seconds)}s`);
           sprite.scale.set(0.55, 0.1, 1);
           sprite.position.set(0, 2.1, 0);
@@ -82,7 +112,7 @@ export class CustomerRenderer {
           entry.group.add(sprite);
         }
       } else if (entry.patienceSprite) {
-        entry.group.remove(entry.patienceSprite);
+        disposeSprite(entry.patienceSprite);
         entry.patienceSprite = null;
         entry.lastPatienceSecond = -1;
       }

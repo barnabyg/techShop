@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ENTRANCE,
+  MAX_CUSTOMERS,
   createSeededRandom,
   decidePick,
   queuePosition,
@@ -12,6 +14,16 @@ import {
 } from '../../src/core/customers.js';
 import { createInitialState, type GameState } from '../../src/core/state.js';
 import { CATALOGUE } from '../../src/core/catalogue.js';
+import { checkoutCustomer } from '../../src/core/checkout.js';
+import {
+  COMPUTER_FOOTPRINT,
+  SHELF_FOOTPRINTS,
+  SHOPFRONT_DOOR_HALF_WIDTH,
+  SHOPFRONT_DOOR_X,
+  TILL_FOOTPRINT,
+  type Point,
+  type Rect,
+} from '../../src/core/layout.js';
 
 function setStock(state: GameState, productId: string, stock: number): void {
   const slot = state.shelves.find((entry) => entry.productId === productId);
@@ -174,5 +186,104 @@ describe('tickCustomers', () => {
       customerId: customer.id,
       reason: 'patience',
     });
+  });
+});
+
+describe('customer pathing over a simulated day', () => {
+  const inside = (p: Point, box: Rect): boolean =>
+    p.x > box.minX && p.x < box.maxX && p.z > box.minZ && p.z < box.maxZ;
+
+  interface Visit {
+    readonly track: Point[];
+    served: boolean;
+  }
+
+  /**
+   * One 600 s day at 20 ticks/s, spawning like the game loop and serving
+   * the queue at random moments so some customers leave on patience.
+   * Records every customer's position after each tick.
+   */
+  function simulateDay(seed: number): Visit[] {
+    const state = createInitialState();
+    for (const slot of state.shelves) slot.stock = 8;
+    state.cash = 5000;
+    state.reputation = 5;
+    const rng = createSeededRandom(seed);
+    const serveRng = createSeededRandom(seed + 1000);
+    const visits = new Map<Customer, Visit>();
+    let untilSpawn = 5;
+    const dt = 0.05;
+    for (let t = 0; t < 600; t += dt) {
+      untilSpawn -= dt;
+      if (untilSpawn <= 0 && state.customers.length < MAX_CUSTOMERS) {
+        untilSpawn = 10 + rng() * 8;
+        const customer = spawnCustomer(state, rng);
+        visits.set(customer, { track: [{ ...customer.position }], served: false });
+      }
+      tickCustomers(state, dt, rng);
+      const front = queuedCustomers(state)[0];
+      if (front && serveRng() < 0.004 && checkoutCustomer(state).ok) {
+        const visit = visits.get(front);
+        if (visit) visit.served = true;
+      }
+      for (const customer of state.customers) {
+        visits.get(customer)?.track.push({ ...customer.position });
+      }
+    }
+    return [...visits.values()];
+  }
+
+  const visits = [1, 2, 3].flatMap((seed) => simulateDay(seed));
+  const tracks = visits.map((visit) => visit.track);
+
+  it('simulates plenty of customers', () => {
+    expect(tracks.length).toBeGreaterThan(60);
+  });
+
+  it('never puts a customer inside a shelf or counter footprint', () => {
+    const solids = [...SHELF_FOOTPRINTS, TILL_FOOTPRINT, COMPUTER_FOOTPRINT];
+    for (const track of tracks) {
+      for (const p of track) {
+        expect(
+          solids.some((box) => inside(p, box)),
+          `(${p.x.toFixed(2)}, ${p.z.toFixed(2)})`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('keeps customers out of the staff-only back room and the partition', () => {
+    for (const track of tracks) {
+      for (const p of track) expect(p.z).toBeLessThan(3.2);
+    }
+  });
+
+  it('only crosses the shopfront wall through the door', () => {
+    for (const track of tracks) {
+      for (let i = 1; i < track.length; i++) {
+        const a = track[i - 1];
+        const b = track[i];
+        if (!a || !b) continue;
+        if ((a.z + 7) * (b.z + 7) < 0) {
+          expect(Math.abs((a.x + b.x) / 2 - SHOPFRONT_DOOR_X)).toBeLessThan(
+            SHOPFRONT_DOOR_HALF_WIDTH,
+          );
+        }
+      }
+    }
+  });
+
+  it('enters and leaves through the shopfront', () => {
+    expect(ENTRANCE.z).toBeLessThan(-7);
+    for (const track of tracks) expect(track[0]).toEqual(ENTRANCE);
+    // Served customers are removed at the till; everyone else walks out.
+    const unserved = visits.filter((visit) => !visit.served);
+    const walkedOut = unserved.filter(({ track }) => {
+      const last = track[track.length - 1];
+      return last !== undefined && Math.hypot(last.x - ENTRANCE.x, last.z - ENTRANCE.z) < 0.5;
+    });
+    expect(unserved.length).toBeGreaterThan(10);
+    // Only those still mid-visit when each simulated day ends may remain.
+    expect(walkedOut.length).toBeGreaterThanOrEqual(unserved.length - 3 * MAX_CUSTOMERS);
   });
 });

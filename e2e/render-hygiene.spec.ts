@@ -1,0 +1,188 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Render hygiene (#30): customer visuals must not leak GPU resources, and
+ * the HUD and till-queue overlays must not be rebuilt on frames where
+ * their values have not changed. Customers are injected as fixtures through
+ * the `?e2e=1` state handle; the real game loop and renderers do the rest.
+ */
+
+interface RendererInfo {
+  geometries: number;
+  textures: number;
+}
+
+/** Minimal shape of the in-page debug handle used by these tests. */
+interface Handle {
+  state: {
+    customers: Record<string, unknown>[];
+    shelves: { stock: number }[];
+    cash: number;
+  };
+  teleport(x: number, z: number): void;
+  rendererInfo: RendererInfo;
+}
+
+async function openShop(page: Page): Promise<void> {
+  await page.goto('/?e2e=1');
+  await expect(page.locator('#game')).toBeVisible();
+  // Click in: the simulation is paused behind the start prompt (#25), and
+  // the batches below need patience to tick down and customers to leave.
+  await page.mouse.click(640, 360);
+  await page.waitForFunction(
+    () => document.pointerLockElement === document.getElementById('game'),
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    // Full shelves: no empty-shelf reputation drag changing the HUD.
+    for (const slot of handle.state.shelves) slot.stock = 8;
+    handle.state.customers = [];
+    // Look down the shop towards the till queue so customer meshes and
+    // patience sprites are in view (and therefore uploaded to the GPU).
+    handle.teleport(-7.5, -1);
+  });
+}
+
+/**
+ * Inject a batch of queued customers whose patience runs out mid-batch, so
+ * their patience sprites change several times and most of them leave.
+ */
+async function runCustomerBatch(page: Page, batch: number): Promise<void> {
+  await page.evaluate((batch) => {
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    for (let i = 0; i < 6; i += 1) {
+      handle.state.customers.push({
+        id: `e2e-${String(batch)}-${String(i)}`,
+        phase: 'queued',
+        wantedProductId: 'mouse',
+        basket: [],
+        position: { x: -7.6 + (i % 3) * 0.8, z: 2.9 - Math.floor(i / 3) * 0.8 },
+        facing: 0,
+        speed: 1.2,
+        patience: 2.4 + i * 0.3,
+        maxPatience: 30,
+        waypoints: [],
+        waypointIndex: 0,
+        pickAttempted: true,
+        queueIndex: i,
+      });
+    }
+  }, batch);
+  await page.waitForTimeout(3_000);
+}
+
+/** Remove every customer and read renderer stats once the scene is empty. */
+async function settledRendererInfo(page: Page): Promise<RendererInfo> {
+  return page.evaluate(async () => {
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    const frame = (): Promise<void> =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    // A real spawn can land between clearing and rendering; retry until a
+    // couple of frames have rendered with no customers at all.
+    for (;;) {
+      handle.state.customers = [];
+      await frame();
+      await frame();
+      await frame();
+      if (handle.state.customers.length === 0) {
+        const info = handle.rendererInfo;
+        return { geometries: info.geometries, textures: info.textures };
+      }
+    }
+  });
+}
+
+/** Count DOM mutations under `selector` over `ms` milliseconds. */
+async function mutationsOver(page: Page, selector: string, ms: number): Promise<number> {
+  return page.evaluate(
+    ({ selector, ms }) =>
+      new Promise<number>((resolve) => {
+        const target = document.querySelector(selector);
+        if (!target) throw new Error(`${selector} missing`);
+        let count = 0;
+        const observer = new MutationObserver((records) => {
+          count += records.length;
+        });
+        observer.observe(target, { childList: true, subtree: true, characterData: true });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve(count);
+        }, ms);
+      }),
+    { selector, ms },
+  );
+}
+
+test('customer geometry and textures return to a stable baseline', async ({ page }) => {
+  await openShop(page);
+  // Warm-up batch: shared customer geometry/materials upload once here.
+  await runCustomerBatch(page, 0);
+  const baseline = await settledRendererInfo(page);
+
+  for (const batch of [1, 2]) {
+    await runCustomerBatch(page, batch);
+    expect(await settledRendererInfo(page)).toEqual(baseline);
+  }
+});
+
+test('HUD and queue are only rebuilt when their values change', async ({ page }) => {
+  await openShop(page);
+  await expect(page.locator('#hud')).toContainText('Cash£250.00');
+
+  expect(await mutationsOver(page, '#hud', 1_000)).toBe(0);
+
+  // A queued customer whose patience is pinned, so the queue's displayed
+  // values cannot change while we watch.
+  await page.evaluate(() => {
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    handle.state.customers = [];
+    const customer: Record<string, unknown> = {
+      id: 'e2e-pinned',
+      phase: 'queued',
+      wantedProductId: 'mouse',
+      basket: [],
+      position: { x: -7.6, z: 2.9 },
+      facing: 0,
+      speed: 1.2,
+      maxPatience: 30,
+      waypoints: [],
+      waypointIndex: 0,
+      pickAttempted: true,
+      queueIndex: 0,
+    };
+    let pinned = 30;
+    Object.defineProperty(customer, 'patience', {
+      get: () => pinned,
+      set: () => undefined,
+      enumerable: true,
+    });
+    (window as unknown as { __pinPatience?: (value: number) => void }).__pinPatience = (
+      value: number,
+    ) => {
+      pinned = value;
+    };
+    handle.state.customers.push(customer);
+  });
+  await expect(page.locator('#queue')).toContainText('e2e-pinned — 30s');
+
+  expect(await mutationsOver(page, '#queue', 1_000)).toBe(0);
+
+  // Changed values still reach the DOM.
+  await page.evaluate(() => {
+    (window as unknown as { __pinPatience: (value: number) => void }).__pinPatience(12);
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (handle) handle.state.cash = 300;
+  });
+  await expect(page.locator('#queue')).toContainText('e2e-pinned — 12s');
+  await expect(page.locator('#hud')).toContainText('Cash£300.00');
+});

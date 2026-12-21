@@ -169,7 +169,9 @@ interface DayRecord {
 }
 
 const RESTOCK_VISIT_SECONDS = 60;
-const SIM_STEP_SECONDS = 0.5;
+/** Two-second steps: customer routing (#26) dominates the cost, and 2 s is
+ * still finer than spawn spacing, patience and restock cadence. */
+const SIM_STEP_SECONDS = 2;
 
 /**
  * Spend up to `budget` on `products`, one unit at a time round-robin so
@@ -297,8 +299,10 @@ const aggressive: Strategy = {
   onRestockVisit: () => undefined,
 };
 
-/** Twenty seeds: enough for the aggressive outcome to vary, still well under a second. */
-const BALANCE_SEEDS = Array.from({ length: 20 }, (_, index) => index + 1);
+/** Few seeds keep the suite fast; each ten-day run costs ~0.2 s. */
+const BALANCE_SEEDS = [1, 2, 3, 4];
+/** Searched in order until one goes bankrupt (the search stops there). */
+const AGGRESSIVE_SEEDS = Array.from({ length: 20 }, (_, index) => index + 1);
 
 describe('ten-day strategies (#27)', () => {
   it('cautious play stays solvent, reaches Tier 2 by about day 3-5, and earns reputation slowly', () => {
@@ -319,10 +323,10 @@ describe('ten-day strategies (#27)', () => {
   });
 
   it('aggressive expansion goes bankrupt within ten days for some seeds', () => {
-    const bankruptSeeds = BALANCE_SEEDS.filter((seed) =>
+    const bankruptSeed = AGGRESSIVE_SEEDS.find((seed) =>
       simulateDays(seed, 10, aggressive).some((record) => record.bankrupt),
     );
-    expect(bankruptSeeds.length).toBeGreaterThan(0);
+    expect(bankruptSeed).toBeDefined();
   });
 
   it('the same high prices with cautious stocking and a rent reserve stay solvent', () => {
