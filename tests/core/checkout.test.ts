@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyEmptyShelfDrag,
-  applyOutOfStockDeparture,
+  applyOutOfStockPenalty,
   applyPatienceDeparture,
   basketTotal,
   checkoutCustomer,
   frontCustomer,
 } from '../../src/core/checkout.js';
-import {
-  createSeededRandom,
-  spawnCustomer,
-  tickCustomers,
-  type Customer,
-} from '../../src/core/customers.js';
+import type { Customer } from '../../src/core/customers.js';
 import { productById } from '../../src/core/catalogue.js';
 import { DAY_LENGTH_SECONDS, createInitialState } from '../../src/core/state.js';
 
@@ -131,33 +126,15 @@ describe('applyPatienceDeparture', () => {
   });
 });
 
-describe('applyOutOfStockDeparture (#27)', () => {
-  it('costs reputation when a customer finds their wanted shelf empty and leaves', () => {
+describe('applyOutOfStockPenalty (#27)', () => {
+  it('costs five prompt checkouts of reputation, clamped at zero', () => {
     const state = createInitialState();
     state.reputation = 3;
-    const customer = spawnCustomer(state, createSeededRandom(1), 'mouse');
-    const rng = createSeededRandom(2);
-    let left = false;
-    for (let step = 0; step < 200 && !left; step++) {
-      for (const event of tickCustomers(state, 0.5, rng)) {
-        if (event.type === 'left' && event.reason === 'out-of-stock') {
-          expect(event.customerId).toBe(customer.id);
-          expect(applyOutOfStockDeparture(state, event.customerId)).toBe(-0.05);
-          left = true;
-        }
-      }
-    }
-    expect(left).toBe(true);
+    expect(applyOutOfStockPenalty(state)).toBe(-0.05);
     expect(state.reputation).toBeCloseTo(2.95);
-  });
-
-  it('does nothing for an unknown customer or one who is not leaving', () => {
-    const state = createInitialState();
-    state.reputation = 3;
-    state.customers.push(queuedCustomer({ phase: 'queued' }));
-    expect(applyOutOfStockDeparture(state, 'customer-1')).toBe(0);
-    expect(applyOutOfStockDeparture(state, 'nope')).toBe(0);
-    expect(state.reputation).toBe(3);
+    state.reputation = 0.01;
+    applyOutOfStockPenalty(state);
+    expect(state.reputation).toBe(0);
   });
 });
 

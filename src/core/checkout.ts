@@ -112,14 +112,12 @@ export function applyPatienceDeparture(state: GameState, customerId: string): nu
 }
 
 /**
- * Apply the reputation penalty when a customer reaches their wanted shelf,
- * finds it empty and walks out (#27): running out of stock is a service
- * failure, not just lost revenue. Call once per `left`/`out-of-stock`
- * event emitted by tickCustomers, while the customer is still `leaving`.
+ * Apply the reputation penalty when a customer reaches their wanted shelf
+ * and finds it empty (#27): running out of stock is a service failure,
+ * not just lost revenue, whether they walk out or queue with other items
+ * (#24). Call once per out-of-stock `left` or `missed` event.
  */
-export function applyOutOfStockDeparture(state: GameState, customerId: string): number {
-  const customer = state.customers.find((entry) => entry.id === customerId);
-  if (customer?.phase !== 'leaving') return 0;
+export function applyOutOfStockPenalty(state: GameState): number {
   state.reputation = clampReputation(state.reputation + OUT_OF_STOCK_REP_PENALTY);
   return OUT_OF_STOCK_REP_PENALTY;
 }

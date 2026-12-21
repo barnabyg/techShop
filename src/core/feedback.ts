@@ -41,6 +41,11 @@ export function itemCount(units: number): string {
   return `${String(units)} ${units === 1 ? 'item' : 'items'}`;
 }
 
+/** Alert text for a customer who queues without the item they came for (#24). */
+export function outOfStockMissMessage(productId: string): string {
+  return `A customer couldn't find ${productName(productId)} — out of stock`;
+}
+
 /** One till-queue row: position, basket size and total, patience left. */
 export function queueRowText(state: GameState, customer: Customer, index: number): string {
   const units = customer.basket.reduce((sum, item) => sum + item.quantity, 0);

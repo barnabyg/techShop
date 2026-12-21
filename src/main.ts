@@ -8,29 +8,17 @@ import {
   stockLevel,
 } from './core/inventory.js';
 import { productById } from './core/catalogue.js';
-import {
-  FIRST_SPAWN_SECONDS,
-  MAX_CUSTOMERS,
-  SPAWN_INTERVAL_MAX_SECONDS,
-  SPAWN_INTERVAL_MIN_SECONDS,
-  queuedCustomers,
-  spawnCustomer,
-  tickCustomers,
-} from './core/customers.js';
+import { queuedCustomers } from './core/customers.js';
+import { createSpawnClock, stepSimulation } from './core/simulation.js';
 import { PLAYER_START, resolvePlayerPosition } from './core/layout.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
-import {
-  applyEmptyShelfDrag,
-  applyOutOfStockDeparture,
-  applyPatienceDeparture,
-} from './core/checkout.js';
-import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
+import { nextRentDay, rentDueInDays, type DailySummary } from './core/day.js';
 import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
-import { departureMessage, queueRowText } from './core/feedback.js';
+import { departureMessage, outOfStockMissMessage, queueRowText } from './core/feedback.js';
 import { createSfx, createWebAudioContext } from './audio/sfx.js';
 import './style.css';
 
@@ -503,8 +491,7 @@ window.addEventListener('resize', () => {
 });
 
 const customerRenderer = new CustomerRenderer(scene);
-let spawnTimer = 0;
-let nextSpawnIn = FIRST_SPAWN_SECONDS;
+const spawnClock = createSpawnClock();
 const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
@@ -543,41 +530,41 @@ const clock = new THREE.Clock();
  * the e2e suite's wall-clock queue wait.
  */
 const MAX_FRAME_DELTA_SECONDS = 0.25;
-/** Advance the headless simulation one frame; skipped while paused (#25). */
+/**
+ * Advance the headless simulation one frame (skipped while paused, #25)
+ * and turn its events into UI and sound. The rules live in core.
+ */
 function simulate(delta: number): void {
-  for (const dayEvent of tickDay(state, delta)) {
-    if (dayEvent.type === 'dayComplete') {
-      showDaySummary(dayEvent.summary);
-      autosave();
-    } else {
-      toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
+  let picked = false;
+  for (const event of stepSimulation(state, spawnClock, delta, Math.random)) {
+    switch (event.type) {
+      case 'dayComplete':
+        showDaySummary(event.summary);
+        autosave();
+        break;
+      case 'rentCharged':
+        toast(`Rent charged: £${event.amount.toFixed(2)} on Day ${String(event.day)}.`);
+        break;
+      case 'left':
+        showAlert(departureMessage(event));
+        sfx.play('walkOut');
+        break;
+      case 'missed':
+        if (event.reason === 'out-of-stock') showAlert(outOfStockMissMessage(event.productId));
+        break;
+      case 'picked':
+        picked = true;
+        break;
+      case 'queued':
+        break;
     }
   }
+  if (picked) built.refreshShelves(state);
   autosaveTimer += delta;
   if (autosaveTimer >= AUTOSAVE_INTERVAL_SECONDS) {
     autosaveTimer = 0;
     autosave();
   }
-  spawnTimer += delta;
-  if (spawnTimer >= nextSpawnIn) {
-    spawnTimer = 0;
-    nextSpawnIn =
-      SPAWN_INTERVAL_MIN_SECONDS +
-      Math.random() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-    if (!state.bankrupt && state.customers.length < MAX_CUSTOMERS) {
-      spawnCustomer(state, Math.random);
-    }
-  }
-  const customerEvents = tickCustomers(state, delta, Math.random);
-  for (const event of customerEvents) {
-    if (event.type !== 'left') continue;
-    if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
-    if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
-    showAlert(departureMessage(event));
-    sfx.play('walkOut');
-  }
-  if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
-  applyEmptyShelfDrag(state, delta);
 }
 
 function simulationPaused(): boolean {
@@ -683,7 +670,7 @@ interface TechShopDebug {
  * the game seconds advanced. Refuses to run while paused (#25) so a lost
  * pointer lock fails loudly instead of silently stalling.
  */
-function stepSimulation(maxSeconds: number, done: () => boolean): number {
+function stepFixed(maxSeconds: number, done: () => boolean): number {
   if (simulationPaused()) throw new Error('e2e step: simulation is paused');
   const step = 0.1;
   let advanced = 0;
@@ -726,10 +713,10 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
       refreshAll();
     },
     advanceUntilQueued(maxSeconds: number): number {
-      return stepSimulation(maxSeconds, () => queuedCustomers(state).length > 0);
+      return stepFixed(maxSeconds, () => queuedCustomers(state).length > 0);
     },
     advance(seconds: number): void {
-      stepSimulation(seconds, () => false);
+      stepFixed(seconds, () => false);
     },
   };
 }

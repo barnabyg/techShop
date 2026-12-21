@@ -96,6 +96,13 @@ export type CustomerEvent =
       readonly reason: DepartureReason;
       /** The wanted product, for stock and price walk-outs. */
       readonly productId?: string;
+    }
+  | {
+      /** Missed the wanted product but queues anyway with impulse items (#24). */
+      readonly type: 'missed';
+      readonly customerId: string;
+      readonly reason: Exclude<PickOutcome, 'pick'>;
+      readonly productId: string;
     };
 
 function nextCustomerId(state: GameState): string {
@@ -382,6 +389,13 @@ function attemptPickWithRng(
       productId: customer.wantedProductId,
     });
     return;
+  } else {
+    events.push({
+      type: 'missed',
+      customerId: customer.id,
+      reason: outcome,
+      productId: customer.wantedProductId,
+    });
   }
   // Missing the wanted item with impulse items in hand: still pay for those.
   customer.queueIndex = state.customers.filter(

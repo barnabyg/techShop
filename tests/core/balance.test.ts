@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  applyEmptyShelfDrag,
-  applyOutOfStockDeparture,
-  applyPatienceDeparture,
-  checkoutCustomer,
-} from '../../src/core/checkout.js';
+import { applyPatienceDeparture, checkoutCustomer } from '../../src/core/checkout.js';
 import { CATALOGUE, unlockedTiers, type Product } from '../../src/core/catalogue.js';
 import {
   FIRST_SPAWN_SECONDS,
-  MAX_CUSTOMERS,
   SPAWN_INTERVAL_MAX_SECONDS,
   SPAWN_INTERVAL_MIN_SECONDS,
   createSeededRandom,
@@ -17,6 +11,7 @@ import {
   tickCustomers,
 } from '../../src/core/customers.js';
 import { isBankrupt, rentDueInDays, tickDay } from '../../src/core/day.js';
+import { createSpawnClock, stepSimulation } from '../../src/core/simulation.js';
 import { placeOrder, pickUpCrate, placeCrateAtShelf } from '../../src/core/inventory.js';
 import {
   DAY_LENGTH_SECONDS,
@@ -85,24 +80,17 @@ function simulateStockedDay(
   const state = createInitialState();
   stockTier1Shelves(state, stockPerShelf);
   const rng = createSeededRandom(seed);
-  let spawnTimer = 0;
-  let nextSpawnIn = FIRST_SPAWN_SECONDS;
+  const clock = createSpawnClock();
   let served = 0;
   let servedUnits = 0;
   let summarySalesUnits = -1;
-  for (let elapsed = 0; elapsed < DAY_LENGTH_SECONDS; elapsed += 0.5) {
-    for (const event of tickDay(state, 0.5)) {
+  let cashBeforeRollover = state.cash;
+  for (let elapsed = 0; elapsed <= DAY_LENGTH_SECONDS; elapsed += 0.5) {
+    cashBeforeRollover = state.cash;
+    for (const event of stepSimulation(state, clock, 0.5, rng)) {
       if (event.type === 'dayComplete') summarySalesUnits = event.summary.salesUnits;
     }
-    spawnTimer += 0.5;
-    if (spawnTimer >= nextSpawnIn) {
-      spawnTimer = 0;
-      nextSpawnIn =
-        SPAWN_INTERVAL_MIN_SECONDS +
-        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
-    }
-    tickCustomers(state, 0.5, rng);
+    if (summarySalesUnits >= 0) break;
     while (queuedCustomers(state).length > 0) {
       // Serve the front customer immediately, as a prompt player would.
       const result = checkoutCustomer(state);
@@ -110,9 +98,8 @@ function simulateStockedDay(
       served += 1;
       servedUnits += result.value.units;
     }
-    applyEmptyShelfDrag(state, 0.5);
   }
-  return { served, servedUnits, cashBeforeRollover: state.cash, summarySalesUnits };
+  return { served, servedUnits, cashBeforeRollover, summarySalesUnits };
 }
 
 describe('simulated stocked day', () => {
@@ -213,39 +200,21 @@ function buyAndShelve(state: GameStateT, products: readonly Product[], budget: n
 
 /**
  * Play `days` whole days headlessly with the real core functions and a
- * seeded RNG: spawn on the game's interval, serve every queued customer
- * at once (a prompt player), apply every reputation rule main.ts applies,
- * and let `strategy` decide stocking and pricing.
+ * seeded RNG: step the real simulation (stepSimulation, as main.ts does),
+ * serve every queued customer at once (a prompt player), and let
+ * `strategy` decide stocking and pricing.
  */
 function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord[] {
   const state = createInitialState();
   const rng = createSeededRandom(seed);
+  const clock = createSpawnClock();
   const records: DayRecord[] = [];
-  let spawnTimer = 0;
-  let nextSpawnIn = FIRST_SPAWN_SECONDS;
   let restockTimer = 0;
   strategy.onDayStart(state);
   strategy.onRestockVisit(state);
   while (records.length < days && !state.bankrupt) {
-    spawnTimer += SIM_STEP_SECONDS;
-    if (spawnTimer >= nextSpawnIn) {
-      spawnTimer = 0;
-      nextSpawnIn =
-        SPAWN_INTERVAL_MIN_SECONDS +
-        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
-    }
-    for (const event of tickCustomers(state, SIM_STEP_SECONDS, rng)) {
-      if (event.type !== 'left') continue;
-      if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
-      if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
-    }
-    while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
-      // Serve the whole queue immediately.
-    }
-    applyEmptyShelfDrag(state, SIM_STEP_SECONDS);
     let rolledOver = false;
-    for (const event of tickDay(state, SIM_STEP_SECONDS)) {
+    for (const event of stepSimulation(state, clock, SIM_STEP_SECONDS, rng)) {
       if (event.type !== 'dayComplete') continue;
       rolledOver = true;
       records.push({
@@ -255,6 +224,9 @@ function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord
         tiers: [...state.unlockedTiers],
         bankrupt: state.bankrupt,
       });
+    }
+    while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
+      // Serve the whole queue immediately.
     }
     restockTimer += SIM_STEP_SECONDS;
     if (rolledOver && !isBankrupt(state)) {

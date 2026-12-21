@@ -3,6 +3,7 @@ import {
   PRICE_DEMAND_EXPLANATION,
   departureMessage,
   itemCount,
+  outOfStockMissMessage,
   priceDemandHint,
   queueRowText,
 } from '../../src/core/feedback.js';
@@ -104,5 +105,13 @@ describe('itemCount', () => {
     expect(itemCount(1)).toBe('1 item');
     expect(itemCount(0)).toBe('0 items');
     expect(itemCount(3)).toBe('3 items');
+  });
+});
+
+describe('outOfStockMissMessage', () => {
+  it('names the product a queueing customer could not find', () => {
+    expect(outOfStockMissMessage('headset')).toBe(
+      "A customer couldn't find Stereo Headset — out of stock",
+    );
   });
 });
