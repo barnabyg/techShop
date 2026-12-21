@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   BACK_ROOM_DOOR_PANEL,
   PLAYER_START,
+  ROUTE_NODES,
+  customerCanWalkStraight,
+  customerPointClear,
+  customerRoute,
   resolvePlayerPosition,
   type Point,
 } from '../../src/core/layout.js';
+import { DOORWAY, ENTRANCE, QUEUE_SPOTS } from '../../src/core/customers.js';
 import { shelfFrontPosition, SHELF_POSITIONS } from '../../src/core/state.js';
 
 /**
@@ -127,5 +132,49 @@ describe('player collision', () => {
     // Camera forward is (-sin yaw, -cos yaw): the shop floor is towards -z.
     expect(-Math.cos(PLAYER_START.yaw)).toBeLessThan(-0.9);
     expect(PLAYER_START.z).toBeLessThan(3.35);
+  });
+});
+
+describe('customer routing', () => {
+  const stops: Point[] = [
+    ...ROUTE_NODES,
+    ...QUEUE_SPOTS,
+    ...SHELF_POSITIONS.map((_, index) => shelfFrontPosition(index)),
+    DOORWAY,
+    ENTRANCE,
+  ];
+
+  it('puts every waypoint, queue spot, shelf front and door stop outside all obstacles', () => {
+    for (const stop of stops) {
+      expect(customerPointClear(stop), `${String(stop.x)},${String(stop.z)}`).toBe(true);
+    }
+  });
+
+  it('finds an obstacle-free route between every pair of customer stops', () => {
+    for (const from of stops) {
+      for (const to of stops) {
+        let previous = from;
+        for (const point of customerRoute(from, to)) {
+          expect(
+            customerCanWalkStraight(previous, point),
+            `${String(from.x)},${String(from.z)} -> ${String(to.x)},${String(to.z)}`,
+          ).toBe(true);
+          previous = point;
+        }
+      }
+    }
+  });
+
+  it('steps a customer stuck inside a shelf out via a route node, not through solids', () => {
+    const inside = SHELF_POSITIONS[0];
+    if (!inside) throw new Error('expected a shelf');
+    const route = customerRoute(inside, DOORWAY);
+    expect(route.length).toBeGreaterThan(1);
+    expect(ROUTE_NODES).toContainEqual(route[0]);
+    let previous = route[0] ?? inside;
+    for (const point of route.slice(1)) {
+      expect(customerCanWalkStraight(previous, point)).toBe(true);
+      previous = point;
+    }
   });
 });

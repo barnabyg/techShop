@@ -201,6 +201,11 @@ function segmentClearOf(a: Point, b: Point, box: Rect): boolean {
   return false;
 }
 
+/** Whether a customer standing at `p` is clear of every obstacle's interior. */
+export function customerPointClear(p: Point): boolean {
+  return customerCanWalkStraight(p, p);
+}
+
 /** Whether a customer can walk straight from a to b without clipping anything. */
 export function customerCanWalkStraight(a: Point, b: Point): boolean {
   return CUSTOMER_OBSTACLES.every((box) => segmentClearOf(a, b, box));
@@ -230,8 +235,10 @@ const NODE_VISIBLE: readonly (readonly boolean[])[] = ROUTE_NODES.map((a) =>
 /**
  * The points a customer at `from` should walk through to reach `to`,
  * ending with `to`. Straight when the way is clear; otherwise via
- * ROUTE_NODES. Falls back to a straight line if no route exists (only
- * possible from a position already inside an obstacle).
+ * ROUTE_NODES. Every customer stop is outside the obstacles and mutually
+ * reachable (tests/core/layout.test.ts), so a route only fails to exist
+ * from a position already inside an obstacle; the customer then steps to
+ * the nearest route node first instead of walking through solids.
  */
 export function customerRoute(from: Point, to: Point): Point[] {
   if (customerCanWalkStraight(from, to)) return [to];
@@ -271,11 +278,29 @@ export function customerRoute(from: Point, to: Point): Point[] {
     });
     if (toVisible[current]) relax(count, to);
   }
-  if ((distance[count] ?? Infinity) === Infinity) return [to];
+  if ((distance[count] ?? Infinity) === Infinity) return escapeRoute(from, to);
   const route: Point[] = [to];
   for (let i = previous[count] ?? -1; i !== -1; i = previous[i] ?? -1) {
     const node = ROUTE_NODES[i];
     if (node) route.unshift(node);
   }
   return route;
+}
+
+/** Route from a stuck position: via the nearest route node, then normally. */
+function escapeRoute(from: Point, to: Point): Point[] {
+  let nearest: Point | undefined;
+  let best = Infinity;
+  for (const node of ROUTE_NODES) {
+    const d = Math.hypot(node.x - from.x, node.z - from.z);
+    if (d < best && (node.x !== from.x || node.z !== from.z)) {
+      best = d;
+      nearest = node;
+    }
+  }
+  // Only a stuck start is escaped; an unreachable target (never a real
+  // customer stop) keeps the straight fallback rather than recursing.
+  if (!nearest || customerPointClear(from)) return [to];
+  const onward = customerRoute(nearest, to);
+  return [nearest, ...onward];
 }
