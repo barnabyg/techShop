@@ -22,7 +22,11 @@ import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
-import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
+import {
+  applyEmptyShelfDrag,
+  applyOutOfStockDeparture,
+  applyPatienceDeparture,
+} from './core/checkout.js';
 import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
 import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
@@ -497,9 +501,9 @@ function simulate(delta: number): void {
   }
   const customerEvents = tickCustomers(state, delta, Math.random);
   for (const event of customerEvents) {
-    if (event.type === 'left' && event.reason === 'patience') {
-      applyPatienceDeparture(state, event.customerId);
-    }
+    if (event.type !== 'left') continue;
+    if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
+    if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
   }
   if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
   applyEmptyShelfDrag(state, delta);
