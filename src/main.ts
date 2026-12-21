@@ -163,8 +163,11 @@ function refreshAll(): void {
   renderHud();
 }
 
+/** Last rendered HUD/queue content: skip DOM rebuilds when unchanged (#30). */
+let lastHudKey = '';
+let lastQueueKey = '';
+
 function renderHud(): void {
-  hudEl.textContent = '';
   const rentText =
     rentDueInDays(state) === 1 ? 'Due tomorrow' : `Due Day ${String(nextRentDay(state))}`;
   const entries: [string, string][] = [
@@ -180,6 +183,10 @@ function renderHud(): void {
       `${productById(carried.productId).name} x${String(carried.quantity)}`,
     ]);
   }
+  const key = JSON.stringify(entries);
+  if (key === lastHudKey) return;
+  lastHudKey = key;
+  hudEl.textContent = '';
   for (const [label, value] of entries) {
     const item = document.createElement('div');
     const name = document.createElement('span');
@@ -432,21 +439,26 @@ const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
 function renderQueue(): void {
-  const queued = queuedCustomers(state);
+  const rows = queuedCustomers(state).map((customer, index) => ({
+    low: customer.patience < 10,
+    text: `${String(index + 1)}. ${customer.id} — ${String(Math.ceil(customer.patience))}s`,
+  }));
+  const key = JSON.stringify(rows);
+  if (key === lastQueueKey) return;
+  lastQueueKey = key;
   queueNode.textContent = '';
-  queueNode.classList.toggle('hidden', queued.length === 0);
-  if (queued.length === 0) return;
+  queueNode.classList.toggle('hidden', rows.length === 0);
+  if (rows.length === 0) return;
   const heading = document.createElement('div');
   heading.className = 'queue-heading';
   heading.textContent = 'Till queue';
   queueNode.append(heading);
-  queued.forEach((customer, index) => {
+  for (const { low, text } of rows) {
     const row = document.createElement('div');
-    if (customer.patience < 10) row.className = 'queue-low';
-    const seconds = Math.ceil(customer.patience);
-    row.textContent = `${String(index + 1)}. ${customer.id} — ${String(seconds)}s`;
+    if (low) row.className = 'queue-low';
+    row.textContent = text;
     queueNode.append(row);
-  });
+  }
 }
 
 const clock = new THREE.Clock();
