@@ -1,4 +1,5 @@
 import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
+import { customerRoute, SHOPFRONT_DOOR_X } from './layout.js';
 import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -7,8 +8,13 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
-export const ENTRANCE = { x: 0, z: 6.8 } as const;
-export const DOORWAY = { x: 0, z: 2.8 } as const;
+/**
+ * Customers arrive and leave through the shopfront door in the north wall
+ * (#26): they spawn on the street just outside it and step through to
+ * DOORWAY. The back room (z > 3.5) is staff only.
+ */
+export const ENTRANCE = { x: SHOPFRONT_DOOR_X, z: -7.6 } as const;
+export const DOORWAY = { x: SHOPFRONT_DOOR_X, z: -6.4 } as const;
 export const QUEUE_SPOTS: readonly { readonly x: number; readonly z: number }[] = [
   { x: -7.6, z: 2.9 },
   { x: -6.5, z: 2.9 },
@@ -146,7 +152,7 @@ export function spawnCustomer(
     wantedProductId: wanted.id,
     basket: [],
     position: { ...ENTRANCE },
-    facing: Math.PI,
+    facing: 0, // walking in from the street, towards +z
     speed: 0.9 + rng() * 0.5,
     patience,
     maxPatience: patience,
@@ -215,10 +221,17 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
       customer.phase = 'done';
       continue;
     }
+    const step = customer.speed * dt;
+    // Walk around shelves, counters and walls via the aisle waypoints.
+    const route = customerRoute(customer.position, target);
+    const next = route[0] ?? target;
+    if (route.length > 1) {
+      moveTowards(customer, next, step);
+      continue;
+    }
     const dx = target.x - customer.position.x;
     const dz = target.z - customer.position.z;
     const distance = Math.hypot(dx, dz);
-    const step = customer.speed * dt;
     if (distance <= Math.max(step, 0.3)) {
       customer.position = { x: target.x, z: target.z };
       if (customer.phase === 'entering' || customer.phase === 'browsing') {
@@ -258,6 +271,22 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
   });
   state.customers = state.customers.filter((customer) => customer.phase !== 'done');
   return events;
+}
+
+/** Step towards an intermediate route point, stopping on it rather than overshooting. */
+function moveTowards(customer: Customer, point: { x: number; z: number }, step: number): void {
+  const dx = point.x - customer.position.x;
+  const dz = point.z - customer.position.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance <= step) {
+    customer.position = { x: point.x, z: point.z };
+  } else {
+    customer.position = {
+      x: customer.position.x + (dx / distance) * step,
+      z: customer.position.z + (dz / distance) * step,
+    };
+  }
+  if (distance > 0) customer.facing = Math.atan2(dx, dz);
 }
 
 function attemptPickWithRng(
