@@ -92,6 +92,15 @@ async function pressQ(page: Page): Promise<void> {
 }
 
 test('full loop: order, carry, restock, serve, day rollover', async ({ page }) => {
+  // #29 acceptance: the loop runs without console errors or uncaught exceptions.
+  const errors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console: ${message.text()}`);
+  });
+  page.on('pageerror', (error) => {
+    errors.push(`pageerror: ${error.message}`);
+  });
+
   await page.goto('/?e2e=1');
   await expect(page.locator('#game')).toBeVisible();
   await expect(page.locator('#hud')).toContainText('Cash£250.00');
@@ -101,7 +110,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await page.waitForTimeout(1_500);
   let paused = await snapshot(page);
   expect(paused.dayTimeSeconds).toBe(0);
-  expect(paused.reputation).toBe(2);
+  expect(paused.reputation).toBe(3);
 
   // Capture the pointer lock by clicking the shop.
   await page.mouse.click(640, 360);
@@ -185,7 +194,15 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await pressE(page);
   await expect(page.locator('.checkout-screen')).toBeVisible();
   await expect(page.locator('.checkout-pay')).toBeEnabled();
-  await page.locator('.checkout-pay').click();
+  // The day clock is frozen behind the checkout screen too (#25).
+  paused = await snapshot(page);
+  await page.waitForTimeout(1_000);
+  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
+  // The checkout screen is static (the simulation is paused behind it), so
+  // skip Playwright's frame-by-frame stability wait, which a
+  // software-rendered CI runner stretched past the test timeout (#24).
+  // The sale toast below proves the click landed on the button.
+  await page.locator('.checkout-pay').click({ force: true });
   await expect(page.locator('#toast')).toContainText('Sale complete:');
   expect((await snapshot(page)).cash).toBeGreaterThan(cashBeforeSale);
 
@@ -201,6 +218,10 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   });
   await expect(page.locator('#day-summary')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#day-summary h2')).toHaveText('Day 1 complete');
+  // ...and behind the day summary (#25).
+  paused = await snapshot(page);
+  await page.waitForTimeout(1_000);
+  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
   await page.locator('#day-summary button').click();
   await expect(page.locator('#day-summary')).toBeHidden();
   expect((await snapshot(page)).day).toBe(2);
@@ -210,4 +231,5 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   });
   expect(saved?.version).toBe(1);
   expect(saved?.day).toBe(2);
+  expect(errors).toEqual([]);
 });

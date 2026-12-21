@@ -1,4 +1,4 @@
-import { CATALOGUE, TIERS, latchTierUnlocks, unlockedTiers, type Tier } from './catalogue.js';
+import { CATALOGUE, TIERS, meetsTierThreshold, type Tier } from './catalogue.js';
 import {
   SHELF_CAPACITY,
   createInitialState,
@@ -91,7 +91,7 @@ export function serializeSave(state: GameState): string {
       productId: crate.productId,
       quantity: crate.quantity,
     })),
-    unlockedTiers: unlockedTiers(state),
+    unlockedTiers: [...state.unlockedTiers],
     dayTimeSeconds: state.dayTimeSeconds,
     dayStartReputation: state.dayStartReputation,
     bankrupt: state.bankrupt,
@@ -105,8 +105,9 @@ export function serializeSave(state: GameState): string {
  * Rebuild a GameState from a saved string, or return null when the
  * payload is missing, corrupt, the wrong version, or fails validation.
  * Latched unlocks (#25) come from the stored unlockedTiers (unknown
- * values ignored) merged with whatever the restored cash/reputation
- * meets, so version-1 saves without the field still keep their tiers.
+ * values ignored). Version-1 saves from before the latch either lack the
+ * field or stored live unlocks, so as a load-time migration any tier the
+ * restored cash/reputation meets is also treated as earned.
  */
 export function deserializeSave(raw: string | null): GameState | null {
   if (raw === null) return null;
@@ -214,10 +215,14 @@ export function deserializeSave(raw: string | null): GameState | null {
     dayTimeSeconds: parsed.dayTimeSeconds,
     dayStartReputation: parsed.dayStartReputation,
     bankrupt: parsed.bankrupt,
-    unlockedTiers: savedTiers,
+    unlockedTiers: [],
   };
-  // Tier 1 is always present; latching adds it and any tier met now, sorted.
-  latchTierUnlocks(restored);
+  restored.unlockedTiers = TIERS.filter(
+    (entry) =>
+      entry.tier === 1 ||
+      savedTiers.includes(entry.tier) ||
+      meetsTierThreshold(restored, entry.tier),
+  ).map((entry) => entry.tier);
   return restored;
 }
 

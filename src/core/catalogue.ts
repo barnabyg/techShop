@@ -128,21 +128,9 @@ export const CATALOGUE: readonly Product[] = [
   },
 ];
 
-/**
- * What tier unlocks are judged on: live cash/reputation, plus the tiers
- * already earned. Unlocks are latched (#25) — once a threshold is met the
- * tier stays unlocked even when spending or bad service later drops cash
- * or reputation below it — so `unlocked` is the persistent record.
- */
-export interface TierUnlockState {
-  readonly cash: number;
-  readonly reputation: number;
-  readonly unlockedTiers?: readonly Tier[];
-}
-
 /** Whether current cash AND reputation meet the tier's threshold from TIERS. */
 export function meetsTierThreshold(
-  state: Pick<TierUnlockState, 'cash' | 'reputation'>,
+  state: { readonly cash: number; readonly reputation: number },
   tier: Tier,
 ): boolean {
   const info = TIERS.find((entry) => entry.tier === tier);
@@ -150,15 +138,19 @@ export function meetsTierThreshold(
   return state.cash >= info.unlock.cash && state.reputation >= info.unlock.reputation;
 }
 
+/** The persistent record of earned tiers (GameState.unlockedTiers). */
+export interface TierUnlockState {
+  readonly unlockedTiers: readonly Tier[];
+}
+
 /**
- * Tier 1 is always unlocked. A higher tier is unlocked once it has been
- * latched, or while its threshold is met right now (so a threshold reached
- * between latch points still counts). Lives here (not in day.ts) so
- * customers.ts and day.ts can both import it without a cycle.
+ * Tier 1 is always unlocked; a higher tier once it has been latched.
+ * Unlocks are latched (#25): once a threshold is met the tier stays
+ * unlocked even when spending or bad service later drops cash or
+ * reputation below it.
  */
 export function isTierUnlocked(state: TierUnlockState, tier: Tier): boolean {
-  if (state.unlockedTiers?.includes(tier)) return true;
-  return meetsTierThreshold(state, tier);
+  return tier === 1 || state.unlockedTiers.includes(tier);
 }
 
 export function unlockedTiers(state: TierUnlockState): Tier[] {
@@ -167,9 +159,9 @@ export function unlockedTiers(state: TierUnlockState): Tier[] {
 
 /**
  * Record every tier whose threshold is met now, so it stays unlocked.
- * Call wherever cash or reputation may have crossed a threshold before it
- * can fall again: each day tick, after checkout and before an order spends
- * cash. Returns the tiers newly latched by this call.
+ * The single latch point is checkoutCustomer: a sale is the only way cash
+ * or reputation ever rises, so a threshold can only be crossed there.
+ * Returns the tiers newly latched by this call.
  */
 export function latchTierUnlocks(state: {
   cash: number;
@@ -185,6 +177,14 @@ export function latchTierUnlocks(state: {
   }
   if (latched.length > 0) state.unlockedTiers.sort((a, b) => a - b);
   return latched;
+}
+
+/** The player's sell price for a product, or its default when unset. */
+export function sellPrice(
+  state: { readonly prices: Readonly<Record<string, number>> },
+  productId: string,
+): number {
+  return state.prices[productId] ?? productById(productId).defaultSellPrice;
 }
 
 export function productById(id: string): Product {

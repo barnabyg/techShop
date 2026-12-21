@@ -3,7 +3,7 @@ import {
   ENTRANCE,
   MAX_CUSTOMERS,
   createSeededRandom,
-  decidePick,
+  pickOutcome,
   queuePosition,
   queuedCustomers,
   spawnCustomer,
@@ -12,7 +12,7 @@ import {
   type CustomerEvent,
   type RandomSource,
 } from '../../src/core/customers.js';
-import { createInitialState, type GameState } from '../../src/core/state.js';
+import { createInitialState, shelfFrontPosition, type GameState } from '../../src/core/state.js';
 import { CATALOGUE } from '../../src/core/catalogue.js';
 import { checkoutCustomer } from '../../src/core/checkout.js';
 import {
@@ -21,6 +21,7 @@ import {
   SHOPFRONT_DOOR_HALF_WIDTH,
   SHOPFRONT_DOOR_X,
   TILL_FOOTPRINT,
+  customerRoute,
   type Point,
   type Rect,
 } from '../../src/core/layout.js';
@@ -50,14 +51,14 @@ function stockOf(state: GameState, productId: string): number {
   return slot.stock;
 }
 
-describe('decidePick', () => {
+describe('pickOutcome', () => {
   it('picks at the default price when fully stocked and reputation is top', () => {
     const state = createInitialState();
     state.reputation = 5;
     setStock(state, 'mouse', 8);
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0.99)).toBe(true);
+    expect(pickOutcome(state, slot, () => 0.99)).toBe('pick');
   });
 
   it('is unlikely at a doubled price with a single unit left', () => {
@@ -66,7 +67,7 @@ describe('decidePick', () => {
     state.prices.mouse = 30; // double the £15 default
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0.5)).toBe(false);
+    expect(pickOutcome(state, slot, () => 0.5)).not.toBe('pick');
   });
 
   it('picks less often as reputation falls (#27)', () => {
@@ -75,18 +76,42 @@ describe('decidePick', () => {
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
     state.reputation = 5;
-    expect(decidePick(state, slot, () => 0.6)).toBe(true);
+    expect(pickOutcome(state, slot, () => 0.6)).toBe('pick');
+    state.reputation = 3;
+    // A neutral starting shop converts 80% of otherwise-willing buyers.
+    expect(pickOutcome(state, slot, () => 0.79)).toBe('pick');
+    expect(pickOutcome(state, slot, () => 0.81)).not.toBe('pick');
     state.reputation = 0;
-    // At reputation 0 only a quarter of customers who would buy still do.
-    expect(decidePick(state, slot, () => 0.24)).toBe(true);
-    expect(decidePick(state, slot, () => 0.26)).toBe(false);
+    // At reputation 0 only half of customers who would buy still do.
+    expect(pickOutcome(state, slot, () => 0.49)).toBe('pick');
+    expect(pickOutcome(state, slot, () => 0.51)).not.toBe('pick');
   });
 
   it('never picks when out of stock', () => {
     const state = createInitialState();
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0)).toBe(false);
+    expect(pickOutcome(state, slot, () => 0)).not.toBe('pick');
+  });
+
+  it('blames reputation, not a slightly raised price, when reputation is the bigger drag', () => {
+    const state = createInitialState();
+    setStock(state, 'mouse', 8);
+    state.reputation = 0;
+    state.prices.mouse = 16.5; // 10% above default: price keeps 88% of demand
+    const slot = state.shelves[0];
+    if (!slot) throw new Error('expected shelf');
+    expect(pickOutcome(state, slot, () => 0.95)).toBe('reputation');
+  });
+
+  it('blames price when a steep price is the bigger drag', () => {
+    const state = createInitialState();
+    setStock(state, 'mouse', 8);
+    state.reputation = 5;
+    state.prices.mouse = 24; // 60% above default
+    const slot = state.shelves[0];
+    if (!slot) throw new Error('expected shelf');
+    expect(pickOutcome(state, slot, () => 0.95)).toBe('price');
   });
 });
 
@@ -187,6 +212,33 @@ describe('tickCustomers', () => {
       customerId: customer.id,
       reason: 'patience',
     });
+  });
+});
+
+describe('customer movement', () => {
+  it('keeps walking past route corners within one tick instead of stopping on them', () => {
+    const state = createInitialState();
+    const customer = spawnCustomer(state, createSeededRandom(3), 'mouse');
+    // From the front of the first shelf row to the front of the second:
+    // the second row is in the way, so the route turns corners.
+    const from = shelfFrontPosition(0);
+    const to = shelfFrontPosition(6);
+    const route = customerRoute(from, to);
+    expect(route.length).toBeGreaterThan(1);
+    let length = 0;
+    let previous: Point = from;
+    for (const point of route) {
+      length += Math.hypot(point.x - previous.x, point.z - previous.z);
+      previous = point;
+    }
+    customer.position = { ...from };
+    customer.phase = 'browsing';
+    customer.waypoints.splice(0, customer.waypoints.length, { ...to });
+    customer.waypointIndex = 0;
+    customer.pickAttempted = true;
+    // Exactly enough time to walk the whole route (plus a hair).
+    tickCustomers(state, (length + 0.01) / customer.speed, createSeededRandom(4));
+    expect(customer.phase).toBe('toQueue');
   });
 });
 
@@ -370,7 +422,7 @@ describe('departure reasons (#28)', () => {
   });
 
   it('reports reputation when a full, fairly priced shelf still fails', () => {
-    // Reputation 1: factor 0.25 + 0.75 * 0.2 = 0.4.
+    // Reputation 1: factor 0.5 + 0.5 * 0.2 = 0.6.
     expect(departWith(8, 1, 0.9, 1)).toContainEqual(
       expect.objectContaining({ type: 'left', reason: 'reputation', productId: 'cable' }),
     );

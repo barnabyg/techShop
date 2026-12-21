@@ -67,10 +67,9 @@ describe('serializeSave / deserializeSave round-trip', () => {
     expect(restored.carriedCrateId).toBeNull();
   });
 
-  it('writes a versioned payload whose unlockedTiers reflect the thresholds', () => {
+  it('writes a versioned payload with the latched unlockedTiers', () => {
     const state = createInitialState();
-    state.cash = 2000;
-    state.reputation = 4;
+    state.unlockedTiers = [1, 2, 3];
     const payload = JSON.parse(serializeSave(state)) as Record<string, unknown>;
     expect(payload.version).toBe(1);
     expect(typeof payload.savedAt).toBe('string');
@@ -197,7 +196,7 @@ describe('saveGame / loadGame', () => {
     const loaded = loadGame(new FakeStorage());
     expect(loaded.cash).toBe(250);
     expect(loaded.day).toBe(1);
-    expect(loaded.reputation).toBe(2);
+    expect(loaded.reputation).toBe(3);
     expect(loaded.shelves.every((slot) => slot.stock === 0)).toBe(true);
   });
 

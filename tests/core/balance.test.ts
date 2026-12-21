@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  applyEmptyShelfDrag,
-  applyOutOfStockDeparture,
-  applyPatienceDeparture,
-  checkoutCustomer,
-} from '../../src/core/checkout.js';
+import { applyPatienceDeparture, checkoutCustomer } from '../../src/core/checkout.js';
 import { CATALOGUE, unlockedTiers, type Product } from '../../src/core/catalogue.js';
 import {
   FIRST_SPAWN_SECONDS,
-  MAX_CUSTOMERS,
   SPAWN_INTERVAL_MAX_SECONDS,
   SPAWN_INTERVAL_MIN_SECONDS,
   createSeededRandom,
@@ -17,6 +11,7 @@ import {
   tickCustomers,
 } from '../../src/core/customers.js';
 import { isBankrupt, rentDueInDays, tickDay } from '../../src/core/day.js';
+import { createSpawnClock, stepSimulation } from '../../src/core/simulation.js';
 import { placeOrder, pickUpCrate, placeCrateAtShelf } from '../../src/core/inventory.js';
 import {
   DAY_LENGTH_SECONDS,
@@ -85,24 +80,17 @@ function simulateStockedDay(
   const state = createInitialState();
   stockTier1Shelves(state, stockPerShelf);
   const rng = createSeededRandom(seed);
-  let spawnTimer = 0;
-  let nextSpawnIn = FIRST_SPAWN_SECONDS;
+  const clock = createSpawnClock();
   let served = 0;
   let servedUnits = 0;
   let summarySalesUnits = -1;
-  for (let elapsed = 0; elapsed < DAY_LENGTH_SECONDS; elapsed += 0.5) {
-    for (const event of tickDay(state, 0.5)) {
+  let cashBeforeRollover = state.cash;
+  for (let elapsed = 0; elapsed <= DAY_LENGTH_SECONDS; elapsed += 0.5) {
+    cashBeforeRollover = state.cash;
+    for (const event of stepSimulation(state, clock, 0.5, rng)) {
       if (event.type === 'dayComplete') summarySalesUnits = event.summary.salesUnits;
     }
-    spawnTimer += 0.5;
-    if (spawnTimer >= nextSpawnIn) {
-      spawnTimer = 0;
-      nextSpawnIn =
-        SPAWN_INTERVAL_MIN_SECONDS +
-        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
-    }
-    tickCustomers(state, 0.5, rng);
+    if (summarySalesUnits >= 0) break;
     while (queuedCustomers(state).length > 0) {
       // Serve the front customer immediately, as a prompt player would.
       const result = checkoutCustomer(state);
@@ -110,9 +98,8 @@ function simulateStockedDay(
       served += 1;
       servedUnits += result.value.units;
     }
-    applyEmptyShelfDrag(state, 0.5);
   }
-  return { served, servedUnits, cashBeforeRollover: state.cash, summarySalesUnits };
+  return { served, servedUnits, cashBeforeRollover, summarySalesUnits };
 }
 
 describe('simulated stocked day', () => {
@@ -130,7 +117,7 @@ describe('rapid expansion risk', () => {
   it('spending into an expensive order leaves rent unpaid and bankrupt', () => {
     const state = createInitialState();
     state.cash = 300;
-    state.reputation = 3; // Tier 2 unlocked (£500 cash is the UI gate; core order is cash-only)
+    // placeOrder only checks cash; tier gating is the ordering screen's job.
     expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
     expect(state.cash).toBe(120); // £180 graphics card, below the £300 rent
     // Five quiet days: no sales, rent lands on the rollover into day 6.
@@ -168,6 +155,8 @@ interface DayRecord {
   readonly day: number;
   readonly cash: number;
   readonly reputation: number;
+  /** Highest reputation reached at any step of the day. */
+  readonly peakReputation: number;
   readonly tiers: readonly number[];
   readonly bankrupt: boolean;
 }
@@ -213,49 +202,38 @@ function buyAndShelve(state: GameStateT, products: readonly Product[], budget: n
 
 /**
  * Play `days` whole days headlessly with the real core functions and a
- * seeded RNG: spawn on the game's interval, serve every queued customer
- * at once (a prompt player), apply every reputation rule main.ts applies,
- * and let `strategy` decide stocking and pricing.
+ * seeded RNG: step the real simulation (stepSimulation, as main.ts does),
+ * serve every queued customer at once (a prompt player), and let
+ * `strategy` decide stocking and pricing.
  */
 function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord[] {
   const state = createInitialState();
   const rng = createSeededRandom(seed);
+  const clock = createSpawnClock();
   const records: DayRecord[] = [];
-  let spawnTimer = 0;
-  let nextSpawnIn = FIRST_SPAWN_SECONDS;
   let restockTimer = 0;
+  let peakReputation = state.reputation;
   strategy.onDayStart(state);
   strategy.onRestockVisit(state);
   while (records.length < days && !state.bankrupt) {
-    spawnTimer += SIM_STEP_SECONDS;
-    if (spawnTimer >= nextSpawnIn) {
-      spawnTimer = 0;
-      nextSpawnIn =
-        SPAWN_INTERVAL_MIN_SECONDS +
-        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
-    }
-    for (const event of tickCustomers(state, SIM_STEP_SECONDS, rng)) {
-      if (event.type !== 'left') continue;
-      if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
-      if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
-    }
-    while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
-      // Serve the whole queue immediately.
-    }
-    applyEmptyShelfDrag(state, SIM_STEP_SECONDS);
     let rolledOver = false;
-    for (const event of tickDay(state, SIM_STEP_SECONDS)) {
+    for (const event of stepSimulation(state, clock, SIM_STEP_SECONDS, rng)) {
       if (event.type !== 'dayComplete') continue;
       rolledOver = true;
       records.push({
         day: event.summary.day,
         cash: state.cash,
         reputation: state.reputation,
+        peakReputation: Math.max(peakReputation, state.reputation),
         tiers: [...state.unlockedTiers],
         bankrupt: state.bankrupt,
       });
     }
+    if (rolledOver) peakReputation = state.reputation;
+    while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
+      // Serve the whole queue immediately.
+    }
+    peakReputation = Math.max(peakReputation, state.reputation);
     restockTimer += SIM_STEP_SECONDS;
     if (rolledOver && !isBankrupt(state)) {
       strategy.onDayStart(state);
@@ -285,10 +263,10 @@ const cautious: Strategy = {
   },
 };
 
-const AGGRESSIVE_PRICE_MULTIPLIER = 1.6;
+const AGGRESSIVE_PRICE_MULTIPLIER = 1.65;
 
 /**
- * Each morning, spend all cash on the highest unlocked tier at 60% above
+ * Each morning, spend all cash on the highest unlocked tier at 65% above
  * default prices, and never restock anything else.
  */
 const aggressive: Strategy = {
@@ -303,34 +281,42 @@ const aggressive: Strategy = {
   onRestockVisit: () => undefined,
 };
 
-/** Few seeds keep the suite fast; each ten-day run costs ~0.2 s. */
-const BALANCE_SEEDS = [1, 2, 3, 4];
-/** Searched in order until one goes bankrupt (the search stops there). */
+/** Few seeds keep the suite fast; each ten-day run costs ~0.05 s. */
+const BALANCE_SEEDS = [1, 2, 3, 4, 5, 6];
+/** A fixed seed set: the assertion is a bankruptcy rate, not one lucky
+ * seed. At this tuning 4 of these 20 go bankrupt; requiring 3 leaves
+ * headroom for small retunes without hiding a lost risk. */
 const AGGRESSIVE_SEEDS = Array.from({ length: 20 }, (_, index) => index + 1);
+const MIN_AGGRESSIVE_BANKRUPTCIES = 3;
 
 describe('ten-day strategies (#27)', () => {
-  it('cautious play stays solvent, reaches Tier 2 by about day 3-5, and earns reputation slowly', () => {
+  it('cautious play stays solvent, reaches Tier 2 within days and earns reputation slowly', () => {
     for (const seed of BALANCE_SEEDS) {
       const records = simulateDays(seed, 10, cautious);
       expect(records, `seed ${String(seed)}`).toHaveLength(10);
       expect(records.every((record) => !record.bankrupt && record.cash >= 0)).toBe(true);
+      // The neutral start (3) already meets Tier 2's 2.5: cash gates it.
       const tier2Day = records.find((record) => record.tiers.includes(2))?.day;
-      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(3);
-      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(5);
-      // Reputation recorded at the end of days 1-4, i.e. before day 5 begins.
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(2);
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(4);
+      // Tier 3 (3.5) takes days of good service, Tier 4 (4.5) about a week.
+      const tier3Day = records.find((record) => record.tiers.includes(3))?.day;
+      expect(tier3Day, `seed ${String(seed)} Tier-3 day`).toBeGreaterThanOrEqual(3);
+      // Peak reputation at any moment of days 1-4, i.e. before day 5 begins.
       for (const record of records.slice(0, 4)) {
-        expect(record.reputation, `seed ${String(seed)} day ${String(record.day)}`).toBeLessThan(
-          4.5,
-        );
+        expect(
+          record.peakReputation,
+          `seed ${String(seed)} day ${String(record.day)}`,
+        ).toBeLessThan(4.5);
       }
     }
   });
 
   it('aggressive expansion goes bankrupt within ten days for some seeds', () => {
-    const bankruptSeed = AGGRESSIVE_SEEDS.find((seed) =>
+    const bankrupt = AGGRESSIVE_SEEDS.filter((seed) =>
       simulateDays(seed, 10, aggressive).some((record) => record.bankrupt),
     );
-    expect(bankruptSeed).toBeDefined();
+    expect(bankrupt.length).toBeGreaterThanOrEqual(MIN_AGGRESSIVE_BANKRUPTCIES);
   });
 
   it('the same high prices with cautious stocking and a rent reserve stay solvent', () => {

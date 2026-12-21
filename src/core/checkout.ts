@@ -1,4 +1,4 @@
-import { isTierUnlocked, latchTierUnlocks, productById } from './catalogue.js';
+import { isTierUnlocked, latchTierUnlocks, productById, sellPrice } from './catalogue.js';
 import { queuedCustomers, type BasketItem, type Customer } from './customers.js';
 import type { GameState } from './state.js';
 import type { Result } from './inventory.js';
@@ -6,24 +6,24 @@ import type { Result } from './inventory.js';
 export const MIN_REPUTATION = 0;
 export const MAX_REPUTATION = 5;
 /**
- * Balance tuning (#27). Reputation is earned over days, not minutes: the
- * old +0.2 per prompt checkout pinned it near 5 from day 1, so tier
- * reputation thresholds never bound. About 25-30 prompt checkouts a day
- * now earn roughly +0.25/day, so a cautious shop starting at 2 reaches
- * Tier 2 (2.5) around day 3 and Tier 3 (3.5) around day 6-8. Penalties
- * are scaled down with the gains but stay several checkouts' worth each,
- * so lost customers and empty shelves still cost reputation meaningfully.
+ * Balance tuning (#27, retuned in #24). Reputation is earned over days,
+ * not minutes: the old +0.2 per prompt checkout pinned it near 5 from day
+ * 1, so tier reputation thresholds never bound. About 30-40 prompt
+ * checkouts a day earn roughly +0.2/day, so a cautious shop starting at
+ * the neutral 3 reaches Tier 3 (3.5) around day 4 and Tier 4 (4.5) around
+ * day 8-10. Penalties stay several checkouts' worth each, so lost
+ * customers and empty shelves still cost reputation meaningfully.
  *
  * Serving with at least half the patience remaining earns the larger gain.
  */
-export const CHECKOUT_REP_PROMPT = 0.01;
-export const CHECKOUT_REP_STANDARD = 0.005;
-/** A queued customer walking out costs ten prompt checkouts. */
+export const CHECKOUT_REP_PROMPT = 0.006;
+export const CHECKOUT_REP_STANDARD = 0.003;
+/** A queued customer walking out costs about seventeen prompt checkouts. */
 export const PATIENCE_TIMEOUT_REP_PENALTY = -0.1;
-/** A customer finding their wanted shelf empty costs five prompt checkouts. */
+/** A customer finding their wanted shelf empty costs about eight prompt checkouts. */
 export const OUT_OF_STOCK_REP_PENALTY = -0.05;
 /** Reputation lost per second while any shelf of an unlocked tier is
- * empty: 0.3 per full day, roughly a day's worth of prompt service. */
+ * empty: 0.3 per full day, more than a day's worth of prompt service. */
 export const EMPTY_SHELF_DRAG_PER_SECOND = 0.0005;
 
 export interface BasketLine {
@@ -46,13 +46,9 @@ export function clampReputation(value: number): number {
   return Math.max(MIN_REPUTATION, Math.min(MAX_REPUTATION, value));
 }
 
-function unitPrice(state: GameState, productId: string): number {
-  return state.prices[productId] ?? productById(productId).defaultSellPrice;
-}
-
 export function basketLines(state: GameState, customer: Customer): BasketLine[] {
   return customer.basket.map((item: BasketItem) => {
-    const price = unitPrice(state, item.productId);
+    const price = sellPrice(state, item.productId);
     return {
       productId: item.productId,
       name: productById(item.productId).name,
@@ -116,14 +112,12 @@ export function applyPatienceDeparture(state: GameState, customerId: string): nu
 }
 
 /**
- * Apply the reputation penalty when a customer reaches their wanted shelf,
- * finds it empty and walks out (#27): running out of stock is a service
- * failure, not just lost revenue. Call once per `left`/`out-of-stock`
- * event emitted by tickCustomers, while the customer is still `leaving`.
+ * Apply the reputation penalty when a customer reaches their wanted shelf
+ * and finds it empty (#27): running out of stock is a service failure,
+ * not just lost revenue, whether they walk out or queue with other items
+ * (#24). Call once per out-of-stock `left` or `missed` event.
  */
-export function applyOutOfStockDeparture(state: GameState, customerId: string): number {
-  const customer = state.customers.find((entry) => entry.id === customerId);
-  if (customer?.phase !== 'leaving') return 0;
+export function applyOutOfStockPenalty(state: GameState): number {
   state.reputation = clampReputation(state.reputation + OUT_OF_STOCK_REP_PENALTY);
   return OUT_OF_STOCK_REP_PENALTY;
 }

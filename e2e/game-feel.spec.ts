@@ -47,7 +47,7 @@ test('mute toggle persists across reloads', async ({ page }) => {
 test('an out-of-stock walk-out shows an alert naming the product', async ({ page }) => {
   await page.goto('/?e2e=1');
   await clickIn(page);
-  await page.evaluate(() => {
+  const alerts = await page.evaluate(() => {
     const handle = (window as unknown as { __techshop?: Handle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     handle.state.customers = [];
@@ -70,10 +70,12 @@ test('an out-of-stock walk-out shows an alert naming the product', async ({ page
     });
     // Step the simulation so the pick is attempted against the empty shelf.
     handle.advance(1);
+    // Read the alert in the same task: alerts expire after a few
+    // wall-clock seconds, which a software-rendered CI runner can spend
+    // on one frame before a polling assertion first looks (#24).
+    return document.getElementById('alerts')?.textContent ?? '';
   });
-  await expect(page.locator('#alerts')).toContainText(
-    'A customer left — Stereo Headset out of stock',
-  );
+  expect(alerts).toContain('A customer left — Stereo Headset out of stock');
 });
 
 test('the ordering screen explains how price affects demand', async ({ page }) => {
@@ -88,9 +90,14 @@ test('the ordering screen explains how price affects demand', async ({ page }) =
   await expect(page.locator('.order-screen')).toBeVisible();
   await expect(page.locator('.order-pricing-hint')).toContainText('below the default');
   const row = page.locator('[data-product-id="mouse"]');
-  await expect(row.locator('.order-demand')).toHaveText('Demand 100% — at default price');
+  // A fresh shop's neutral reputation (3/5) converts 80% of willing buyers.
+  await expect(row.locator('.order-demand')).toHaveText(
+    'Demand 80% — at default price; reputation cuts 20%',
+  );
   const price = row.locator('input[aria-label="Wireless Mouse sell price"]');
   await price.fill('22.5');
   await price.dispatchEvent('change');
-  await expect(row.locator('.order-demand')).toHaveText('Demand 40% — above default');
+  await expect(row.locator('.order-demand')).toHaveText(
+    'Demand 32% — above default; reputation cuts 20%',
+  );
 });

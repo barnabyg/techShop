@@ -1,5 +1,11 @@
-import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
-import { customerRoute, SHOPFRONT_DOOR_X } from './layout.js';
+import { CATALOGUE, isTierUnlocked, productById, sellPrice } from './catalogue.js';
+import {
+  customerCanWalkStraight,
+  customerRoute,
+  SHOPFRONT_DOOR_X,
+  SHOPFRONT_DOORWAY,
+  type Point,
+} from './layout.js';
 import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -8,19 +14,20 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
-/** Balance tuning (#27): pick chance scales from this fraction at
- * reputation 0 up to 1 at reputation 5, so a shop whose reputation
- * collapses (neglected shelves, walk-outs) also loses sales and can miss
- * rent, instead of reputation only gating tiers. */
-export const REPUTATION_PICK_FLOOR = 0.25;
+/** Balance tuning (#27, softened in #24): pick chance scales from this
+ * fraction at reputation 0 up to 1 at reputation 5, so a shop whose
+ * reputation collapses (neglected shelves, walk-outs) also loses sales,
+ * instead of reputation only gating tiers. A neutral starting shop (3)
+ * converts 80% of otherwise-willing buyers. */
+export const REPUTATION_PICK_FLOOR = 0.5;
 /**
  * Customers arrive and leave through the shopfront door in the north wall
  * (#26): they spawn on the street just outside it and step through to
  * DOORWAY. The back room (z > 3.5) is staff only.
  */
-export const ENTRANCE = { x: SHOPFRONT_DOOR_X, z: -7.6 } as const;
-export const DOORWAY = { x: SHOPFRONT_DOOR_X, z: -6.4 } as const;
-export const QUEUE_SPOTS: readonly { readonly x: number; readonly z: number }[] = [
+export const ENTRANCE: Point = { x: SHOPFRONT_DOOR_X, z: -7.6 };
+export const DOORWAY: Point = SHOPFRONT_DOORWAY;
+export const QUEUE_SPOTS: readonly Point[] = [
   { x: -7.6, z: 2.9 },
   { x: -6.5, z: 2.9 },
   { x: -5.4, z: 2.9 },
@@ -34,9 +41,7 @@ export interface BasketItem {
   quantity: number;
 }
 
-export interface Waypoint {
-  readonly x: number;
-  readonly z: number;
+export interface Waypoint extends Point {
   readonly shelfId?: string;
   /** A shelf the customer only browses: they may impulse-pick there (#28). */
   readonly browse?: boolean;
@@ -58,7 +63,7 @@ export interface Customer {
   phase: CustomerPhase;
   readonly wantedProductId: string;
   readonly basket: BasketItem[];
-  position: { x: number; z: number };
+  position: Point;
   facing: number;
   readonly speed: number;
   patience: number;
@@ -92,6 +97,13 @@ export type CustomerEvent =
       readonly reason: DepartureReason;
       /** The wanted product, for stock and price walk-outs. */
       readonly productId?: string;
+    }
+  | {
+      /** Missed the wanted product but queues anyway with impulse items (#24). */
+      readonly type: 'missed';
+      readonly customerId: string;
+      readonly reason: Exclude<PickOutcome, 'pick'>;
+      readonly productId: string;
     };
 
 function nextCustomerId(state: GameState): string {
@@ -106,41 +118,42 @@ function nextCustomerId(state: GameState): string {
   return `customer-${String(max + 1)}`;
 }
 
-/**
- * Whether a customer picks from this shelf: out of stock never picks,
- * expensive items are less likely, plentiful stock is more likely.
- */
-export function decidePick(state: GameState, slot: ShelfSlot, rng: RandomSource): boolean {
-  return pickOutcome(state, slot, rng) === 'pick';
-}
+/** Pick chance lost per unit of price ratio above the default sell price. */
+export const PRICE_DEMAND_SLOPE = 1.2;
+/** Pick-chance multiplier never falls below this, however high the price. */
+export const PRICE_DEMAND_FLOOR = 0.05;
 
 /**
  * Price multiplier on pick chance: 1 at or below the default sell price,
- * falling 1.2 per unit of price ratio above it, floored at 0.05.
+ * falling PRICE_DEMAND_SLOPE per unit of price ratio above it, floored at
+ * PRICE_DEMAND_FLOOR.
  */
 export function priceDemandFactor(state: GameState, productId: string): number {
-  const product = productById(productId);
-  const current = state.prices[product.id] ?? product.defaultSellPrice;
-  const ratio = current / product.defaultSellPrice;
-  return Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
+  const ratio = sellPrice(state, productId) / productById(productId).defaultSellPrice;
+  return Math.max(PRICE_DEMAND_FLOOR, Math.min(1, 1 - (ratio - 1) * PRICE_DEMAND_SLOPE));
+}
+
+/** Reputation multiplier on pick chance: REPUTATION_PICK_FLOOR at 0, 1 at 5. */
+export function reputationDemandFactor(state: Pick<GameState, 'reputation'>): number {
+  return REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
 }
 
 /**
  * One pick roll, classified (#28). A failed roll that would have succeeded
- * on a full shelf is blamed on low stock; otherwise on price when priced
- * above default, else on the shop's reputation (#27). Uses exactly one rng draw when in stock.
+ * on a full shelf is blamed on low stock; otherwise on the larger drag of
+ * price and the shop's reputation (#27). Uses exactly one rng draw when in stock.
  */
 export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource): PickOutcome {
   if (slot.stock <= 0) return 'out-of-stock';
   const priceFactor = priceDemandFactor(state, slot.productId);
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
-  const reputationFactor =
-    REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
+  const reputationFactor = reputationDemandFactor(state);
   const roll = rng();
   if (roll < priceFactor * stockFactor * reputationFactor) return 'pick';
-  // Blame the first factor whose fix would have turned this roll into a pick.
+  // A full shelf would have sold: blame low stock. Otherwise blame whichever
+  // of price and reputation cut demand the most.
   if (roll < priceFactor * reputationFactor) return 'low-stock';
-  return priceFactor < 1 ? 'price' : 'reputation';
+  return priceFactor < reputationFactor ? 'price' : 'reputation';
 }
 
 export function spawnCustomer(
@@ -219,14 +232,14 @@ export function queuePosition(state: GameState, customerId: string): number | nu
   return index === -1 ? null : index;
 }
 
-function queueSpotFor(customer: Customer): { x: number; z: number } {
+function queueSpotFor(customer: Customer): Point {
   return (
     QUEUE_SPOTS[Math.min(customer.queueIndex, QUEUE_SPOTS.length - 1)] ??
     QUEUE_SPOTS[0] ?? { x: -7.6, z: 2.9 }
   );
 }
 
-function currentTarget(customer: Customer): { x: number; z: number } | null {
+function currentTarget(customer: Customer): Point | null {
   switch (customer.phase) {
     case 'entering':
     case 'browsing': {
@@ -266,55 +279,33 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
       customer.phase = 'done';
       continue;
     }
-    const step = customer.speed * dt;
     // Walk around shelves, counters and walls via the aisle waypoints.
-    const route = customerRoute(customer.position, target);
-    const next = route[0] ?? target;
-    if (route.length > 1) {
-      moveTowards(customer, next, step);
+    if (!walkRoute(customer, routeFor(customer, target), customer.speed * dt)) {
       continue;
     }
-    const dx = target.x - customer.position.x;
-    const dz = target.z - customer.position.z;
-    const distance = Math.hypot(dx, dz);
-    if (distance <= Math.max(step, 0.3)) {
-      customer.position = { x: target.x, z: target.z };
-      if (customer.phase === 'entering' || customer.phase === 'browsing') {
-        const waypoint = customer.waypoints[customer.waypointIndex];
-        const isWantedShelf =
-          waypoint?.shelfId !== undefined &&
-          state.shelves.find((slot) => slot.id === waypoint.shelfId)?.productId ===
-            customer.wantedProductId;
-        if (isWantedShelf && !customer.pickAttempted) {
-          attemptPickWithRng(state, customer, rng, events);
-        } else if (
-          waypoint?.browse === true &&
-          customer.waypointIndex < customer.waypoints.length - 1
-        ) {
-          attemptImpulsePick(state, customer, waypoint, rng, events);
-          customer.waypointIndex += 1;
-          if (customer.phase === 'entering') customer.phase = 'browsing';
-        } else if (customer.waypointIndex < customer.waypoints.length - 1) {
-          customer.waypointIndex += 1;
-          if (customer.phase === 'entering') customer.phase = 'browsing';
-        } else if (!customer.pickAttempted) {
-          // Last waypoint without a matching shelf marker: still attempt once.
-          attemptPickWithRng(state, customer, rng, events);
-        } else {
-          customer.phase = 'toQueue';
-        }
-      } else if (customer.phase === 'toQueue') {
-        customer.phase = 'queued';
-        events.push({ type: 'queued', customerId: customer.id });
-      } else if (customer.phase === 'leaving') {
-        customer.phase = 'done';
+    if (customer.phase === 'entering' || customer.phase === 'browsing') {
+      const waypoint = customer.waypoints[customer.waypointIndex];
+      const isWantedShelf =
+        waypoint?.shelfId !== undefined &&
+        state.shelves.find((slot) => slot.id === waypoint.shelfId)?.productId ===
+          customer.wantedProductId;
+      if (isWantedShelf && !customer.pickAttempted) {
+        attemptPickWithRng(state, customer, rng, events);
+      } else if (customer.waypointIndex < customer.waypoints.length - 1) {
+        if (waypoint?.browse === true) attemptImpulsePick(state, customer, waypoint, rng, events);
+        customer.waypointIndex += 1;
+        if (customer.phase === 'entering') customer.phase = 'browsing';
+      } else if (!customer.pickAttempted) {
+        // Last waypoint without a matching shelf marker: still attempt once.
+        attemptPickWithRng(state, customer, rng, events);
+      } else {
+        customer.phase = 'toQueue';
       }
-    } else {
-      customer.position = {
-        x: customer.position.x + (dx / distance) * step,
-        z: customer.position.z + (dz / distance) * step,
-      };
-      customer.facing = Math.atan2(dx, dz);
+    } else if (customer.phase === 'toQueue') {
+      customer.phase = 'queued';
+      events.push({ type: 'queued', customerId: customer.id });
+    } else if (customer.phase === 'leaving') {
+      customer.phase = 'done';
     }
   }
   // Keep the queue FIFO and compact: reassign slots in arrival order.
@@ -325,20 +316,58 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
   return events;
 }
 
-/** Step towards an intermediate route point, stopping on it rather than overshooting. */
-function moveTowards(customer: Customer, point: { x: number; z: number }, step: number): void {
-  const dx = point.x - customer.position.x;
-  const dz = point.z - customer.position.z;
-  const distance = Math.hypot(dx, dz);
-  if (distance <= step) {
-    customer.position = { x: point.x, z: point.z };
-  } else {
-    customer.position = {
-      x: customer.position.x + (dx / distance) * step,
-      z: customer.position.z + (dz / distance) * step,
-    };
+/** The rest of each customer's current route, keyed by the target it leads to. */
+const ROUTES = new WeakMap<Customer, { readonly target: Point; readonly points: Point[] }>();
+
+/**
+ * The remaining route to `target`, planned once per target instead of
+ * every frame (planning costs hundreds of segment clips plus a Dijkstra).
+ * Replanned when the target changes, or when the next point is no longer
+ * in straight view (the customer was moved, e.g. by a test fixture).
+ */
+function routeFor(customer: Customer, target: Point): Point[] {
+  const cached = ROUTES.get(customer);
+  if (cached?.target.x === target.x && cached.target.z === target.z) {
+    const next = cached.points[0];
+    const stillValid = next
+      ? customerCanWalkStraight(customer.position, next)
+      : customer.position.x === target.x && customer.position.z === target.z;
+    if (stillValid) return cached.points;
   }
-  if (distance > 0) customer.facing = Math.atan2(dx, dz);
+  const points = customerRoute(customer.position, target);
+  ROUTES.set(customer, { target: { x: target.x, z: target.z }, points });
+  return points;
+}
+
+/** Customers snap onto their final target once this close to it. */
+const ARRIVAL_RADIUS = 0.3;
+
+/**
+ * Walk up to `step` metres along `route` (ending at the target), carrying
+ * what is left of the step past each corner so turns cost no time.
+ * Reached points are removed from `route`. Returns true once the customer
+ * stands on the target.
+ */
+function walkRoute(customer: Customer, route: Point[], step: number): boolean {
+  let remaining = step;
+  for (let point = route[0]; point; point = route[0]) {
+    const dx = point.x - customer.position.x;
+    const dz = point.z - customer.position.z;
+    const distance = Math.hypot(dx, dz);
+    const isTarget = route.length === 1;
+    if (distance > 0) customer.facing = Math.atan2(dx, dz);
+    if (distance > remaining && !(isTarget && distance <= ARRIVAL_RADIUS)) {
+      customer.position = {
+        x: customer.position.x + (dx / distance) * remaining,
+        z: customer.position.z + (dz / distance) * remaining,
+      };
+      return false;
+    }
+    customer.position = { x: point.x, z: point.z };
+    remaining -= distance;
+    route.shift();
+  }
+  return true;
 }
 
 function attemptPickWithRng(
@@ -349,19 +378,29 @@ function attemptPickWithRng(
 ): void {
   customer.pickAttempted = true;
   const slot = state.shelves.find((entry) => entry.productId === customer.wantedProductId);
-  const outcome: PickOutcome = slot ? pickOutcome(state, slot, rng) : 'out-of-stock';
-  if (outcome === 'pick' && slot) {
-    takeUnit(customer, slot);
-    events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
+  const outcome = slot ? pickOutcome(state, slot, rng) : 'out-of-stock';
+  if (outcome === 'pick') {
+    // pickOutcome only runs (and so only returns 'pick') when slot exists.
+    if (slot) {
+      takeUnit(customer, slot);
+      events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
+    }
   } else if (customer.basket.length === 0) {
     customer.phase = 'leaving';
     events.push({
       type: 'left',
       customerId: customer.id,
-      reason: outcome === 'pick' ? 'out-of-stock' : outcome,
+      reason: outcome,
       productId: customer.wantedProductId,
     });
     return;
+  } else {
+    events.push({
+      type: 'missed',
+      customerId: customer.id,
+      reason: outcome,
+      productId: customer.wantedProductId,
+    });
   }
   // Missing the wanted item with impulse items in hand: still pay for those.
   customer.queueIndex = state.customers.filter(

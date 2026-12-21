@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   PRICE_DEMAND_EXPLANATION,
   departureMessage,
+  itemCount,
+  outOfStockMissMessage,
   priceDemandHint,
   queueRowText,
 } from '../../src/core/feedback.js';
@@ -76,8 +78,9 @@ describe('queueRowText', () => {
 });
 
 describe('priceDemandHint', () => {
-  it('reports full demand at or below the default price', () => {
+  it('reports full demand at or below the default price with top reputation', () => {
     const state = createInitialState();
+    state.reputation = 5;
     expect(priceDemandHint(state, 'mouse')).toBe('Demand 100% — at default price');
     state.prices.mouse = 10;
     expect(priceDemandHint(state, 'mouse')).toBe('Demand 100% — below default adds no demand');
@@ -85,12 +88,45 @@ describe('priceDemandHint', () => {
 
   it('reports reduced demand above the default price', () => {
     const state = createInitialState();
+    state.reputation = 5;
     state.prices.mouse = 22.5; // 1.5x default
     expect(priceDemandHint(state, 'mouse')).toBe('Demand 40% — above default');
+  });
+
+  it('includes the reputation factor when reputation lowers demand', () => {
+    // A neutral starting shop (3/5) converts 80% of willing buyers.
+    const state = createInitialState();
+    expect(priceDemandHint(state, 'mouse')).toBe(
+      'Demand 80% — at default price; reputation cuts 20%',
+    );
+    state.prices.mouse = 22.5; // 40% from price x 80% from reputation
+    expect(priceDemandHint(state, 'mouse')).toBe('Demand 32% — above default; reputation cuts 20%');
   });
 
   it('explains the pricing rule', () => {
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/below the default/i);
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/above/i);
+    // Worked example: +10% price = ratio 1.1 → factor 1 - 0.1 * 1.2 = 0.88.
+    expect(PRICE_DEMAND_EXPLANATION).toContain('cuts the chance a customer buys by 12%');
+    expect(PRICE_DEMAND_EXPLANATION).toContain('5% floor');
+    expect(PRICE_DEMAND_EXPLANATION).toContain(
+      'at reputation 0 customers buy 50% as often as at 5',
+    );
+  });
+});
+
+describe('itemCount', () => {
+  it('pluralises item counts', () => {
+    expect(itemCount(1)).toBe('1 item');
+    expect(itemCount(0)).toBe('0 items');
+    expect(itemCount(3)).toBe('3 items');
+  });
+});
+
+describe('outOfStockMissMessage', () => {
+  it('names the product a queueing customer could not find', () => {
+    expect(outOfStockMissMessage('headset')).toBe(
+      "A customer couldn't find Stereo Headset — out of stock",
+    );
   });
 });
