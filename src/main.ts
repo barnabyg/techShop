@@ -586,6 +586,31 @@ interface TechShopDebug {
    * lost pointer lock fails loudly instead of silently stalling.
    */
   advanceUntilQueued(maxSeconds: number): number;
+  /**
+   * Run the real simulation forward exactly `seconds` of game time in the
+   * same fixed 0.1s steps, for tests that need game time to pass (patience
+   * running out) without waiting on the frame rate (#31). Throws while the
+   * simulation is paused (#25).
+   */
+  advance(seconds: number): void;
+}
+
+/**
+ * E2E only: step the real simulation in fixed 0.1s steps for up to
+ * `maxSeconds` of game time, stopping early once `done()` holds; returns
+ * the game seconds advanced. Refuses to run while paused (#25) so a lost
+ * pointer lock fails loudly instead of silently stalling.
+ */
+function stepSimulation(maxSeconds: number, done: () => boolean): number {
+  if (simulationPaused()) throw new Error('e2e step: simulation is paused');
+  const step = 0.1;
+  let advanced = 0;
+  while (advanced < maxSeconds - 1e-9) {
+    if (done()) break;
+    simulate(step);
+    advanced += step;
+  }
+  return advanced;
 }
 
 declare global {
@@ -618,15 +643,10 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
       refreshAll();
     },
     advanceUntilQueued(maxSeconds: number): number {
-      if (simulationPaused()) throw new Error('advanceUntilQueued: simulation is paused');
-      const step = 0.1;
-      let advanced = 0;
-      while (advanced < maxSeconds) {
-        if (queuedCustomers(state).length > 0) break;
-        simulate(step);
-        advanced += step;
-      }
-      return advanced;
+      return stepSimulation(maxSeconds, () => queuedCustomers(state).length > 0);
+    },
+    advance(seconds: number): void {
+      stepSimulation(seconds, () => false);
     },
   };
 }

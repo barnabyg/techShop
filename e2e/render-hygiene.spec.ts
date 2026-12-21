@@ -23,6 +23,7 @@ interface Handle {
   refresh(): void;
   teleport(x: number, z: number): void;
   rendererInfo: RendererInfo;
+  advance(seconds: number): void;
 }
 
 async function openShop(page: Page): Promise<void> {
@@ -74,7 +75,23 @@ async function runCustomerBatch(page: Page, batch: number): Promise<void> {
       });
     }
   }, batch);
-  await page.waitForTimeout(3_000);
+  // Step game time deterministically, a slice per rendered frame, so the
+  // patience sprites change several times on screen and the batch runs
+  // out of patience. A wall-clock wait would not do: game time tracks the
+  // frame rate, which on a software-rendered CI runner is well below real
+  // time (#31).
+  await page.evaluate(async () => {
+    const handle = (window as unknown as { __techshop?: Handle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    for (let i = 0; i < 10; i += 1) {
+      handle.advance(0.5);
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    }
+  });
 }
 
 /** Remove every customer and read renderer stats once the scene is empty. */
