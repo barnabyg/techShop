@@ -110,7 +110,8 @@ async function settledRendererInfo(page: Page): Promise<RendererInfo> {
       });
     // A real spawn can land between clearing and rendering; retry until a
     // couple of frames have rendered with no customers at all.
-    for (;;) {
+    // Bounded: a spawn every attempt would mean something else is wrong.
+    for (let attempt = 0; attempt < 50; attempt++) {
       handle.state.customers = [];
       await frame();
       await frame();
@@ -120,6 +121,7 @@ async function settledRendererInfo(page: Page): Promise<RendererInfo> {
         return { geometries: info.geometries, textures: info.textures };
       }
     }
+    throw new Error('customers kept spawning: the scene never settled empty');
   });
 }
 
@@ -177,7 +179,8 @@ async function shelvesAt(page: Page, stock: number, priceBump: number): Promise<
       handle.state.prices.mouse = 12 + priceBump;
       handle.refresh();
       handle.teleport(0, 2.5);
-      for (;;) {
+      // Bounded: a spawn every attempt would mean something else is wrong.
+      for (let attempt = 0; attempt < 50; attempt++) {
         handle.state.customers = [];
         await frame();
         await frame();
@@ -187,6 +190,7 @@ async function shelvesAt(page: Page, stock: number, priceBump: number): Promise<
           return { geometries: info.geometries, textures: info.textures };
         }
       }
+      throw new Error('customers kept spawning: the shop never settled empty');
     },
     { stock, priceBump },
   );
