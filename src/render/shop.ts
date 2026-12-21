@@ -7,6 +7,13 @@ import {
 } from '../core/state.js';
 import { TIERS, productById, type Product, type Tier } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
+import {
+  BACK_ROOM_DOOR_HINGE,
+  BACK_ROOM_DOOR_LENGTH,
+  BACK_ROOM_DOOR_OPEN_RADIANS,
+  SHOPFRONT_DOOR_HALF_WIDTH,
+  SHOPFRONT_DOOR_X,
+} from '../core/layout.js';
 import { buildProduct } from './products.js';
 import { createScreenUiMaterial } from './screenUi.js';
 import {
@@ -38,12 +45,6 @@ export interface ShopBuild {
   readonly interactables: Interactable[];
   /** Crate interactables rebuilt by refreshStorage from current storage. */
   readonly crateInteractables: Interactable[];
-  readonly colliders: {
-    readonly minX: number;
-    readonly maxX: number;
-    readonly minZ: number;
-    readonly maxZ: number;
-  }[];
   /** Rebuilds product meshes on each shelf board from current stock levels. */
   refreshShelves(state: GameState): void;
   /** Rebuilds back-room crate meshes and crate interactables from storage. */
@@ -241,7 +242,8 @@ export function buildCrateVisual(productId: string, quantity: number): THREE.Gro
 }
 
 /** Shop floor x: -10..10, z: -7..7. Back room is z > 3.5, entered via a central doorway.
- * Shelf bays come from SHELF_POSITIONS in core/state.ts — one per product. */
+ * Shelf bays come from SHELF_POSITIONS in core/state.ts — one per product.
+ * The floor plan and every collider live in core/layout.ts; keep meshes in step. */
 
 export function buildShop(state: GameState): ShopBuild {
   const scene = new THREE.Scene();
@@ -294,7 +296,23 @@ export function buildShop(state: GameState): ShopBuild {
   ceiling.position.y = 3.5;
   ceiling.receiveShadow = true;
   scene.add(ceiling);
-  scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, -7.15));
+  // North (shopfront) wall, split around the customer door opening; a
+  // lintel closes the wall above the 2.4 m door height.
+  const doorWest = SHOPFRONT_DOOR_X - SHOPFRONT_DOOR_HALF_WIDTH;
+  const doorEast = SHOPFRONT_DOOR_X + SHOPFRONT_DOOR_HALF_WIDTH;
+  scene.add(box(doorWest + 10, 3.5, 0.3, WALL_MAT, (doorWest - 10) / 2, 1.75, -7.15));
+  scene.add(box(10 - doorEast, 3.5, 0.3, WALL_MAT, (doorEast + 10) / 2, 1.75, -7.15));
+  scene.add(box(doorEast - doorWest, 1.1, 0.3, WALL_MAT, SHOPFRONT_DOOR_X, 2.95, -7.15));
+  // Door frame: posts flush with the opening and a header under the lintel.
+  scene.add(box(0.12, 2.4, 0.36, HOUSING_MAT, doorWest + 0.06, 1.2, -7.15));
+  scene.add(box(0.12, 2.4, 0.36, HOUSING_MAT, doorEast - 0.06, 1.2, -7.15));
+  scene.add(box(doorEast - doorWest, 0.12, 0.36, HOUSING_MAT, SHOPFRONT_DOOR_X, 2.4, -7.15));
+  // Door panel swung open outwards, flat against the street face of the wall.
+  scene.add(box(doorEast - doorWest - 0.24, 2.3, 0.04, HOUSING_MAT, doorEast + 0.48, 1.15, -7.34));
+  const openSign = textSprite('OPEN');
+  openSign.scale.set(0.6, 0.12, 1);
+  openSign.position.set(SHOPFRONT_DOOR_X, 2.62, -6.9);
+  scene.add(openSign);
   scene.add(box(20, 3.5, 0.3, WALL_MAT, 0, 1.75, 7.15));
   scene.add(box(0.3, 3.5, 14, WALL_MAT, -10.15, 1.75, 0));
   scene.add(box(0.3, 3.5, 14, WALL_MAT, 10.15, 1.75, 0));
@@ -306,11 +324,20 @@ export function buildShop(state: GameState): ShopBuild {
   scene.add(box(0.14, 2.4, 0.36, SHELF_MAT, 1.0, 1.2, 3.5));
   scene.add(box(2.14, 0.15, 0.36, SHELF_MAT, 0, 2.475, 3.5));
   // Solid door panel hinged at the west post, ajar (~35°) into the back room.
+  // Its footprint is the BACK_ROOM_DOOR_PANEL collider in core/layout.ts.
   const doorGroup = new THREE.Group();
-  doorGroup.position.set(-0.93, 0, 3.5);
-  doorGroup.rotation.y = (-Math.PI / 180) * 35;
+  doorGroup.position.set(BACK_ROOM_DOOR_HINGE.x, 0, BACK_ROOM_DOOR_HINGE.z);
+  doorGroup.rotation.y = -BACK_ROOM_DOOR_OPEN_RADIANS;
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x6b4f33, roughness: 0.7 });
-  const doorPanel = box(1.86, 2.4, 0.05, doorMat, 0.93, 1.2, 0);
+  const doorPanel = box(
+    BACK_ROOM_DOOR_LENGTH,
+    2.4,
+    0.05,
+    doorMat,
+    BACK_ROOM_DOOR_LENGTH / 2,
+    1.2,
+    0,
+  );
   doorGroup.add(doorPanel);
   doorGroup.add(box(0.05, 0.05, 0.05, HOUSING_MAT, 1.72, 1.05, 0.05));
   scene.add(doorGroup);
@@ -363,14 +390,6 @@ export function buildShop(state: GameState): ShopBuild {
   }
 
   const interactables: Interactable[] = [];
-  const colliders: ShopBuild['colliders'] = [
-    { minX: -10.1, maxX: -9.9, minZ: -7.1, maxZ: 7.1 },
-    { minX: 9.9, maxX: 10.1, minZ: -7.1, maxZ: 7.1 },
-    { minX: -9.9, maxX: 9.9, minZ: -7.1, maxZ: -6.9 },
-    { minX: -9.9, maxX: 9.9, minZ: 6.9, maxZ: 7.1 },
-    { minX: -10, maxX: -1, minZ: 3.35, maxZ: 3.65 },
-    { minX: 1, maxX: 10, minZ: 3.35, maxZ: 3.65 },
-  ];
 
   const shelfBoards: {
     upperGroup: THREE.Group;
@@ -422,7 +441,6 @@ export function buildShop(state: GameState): ShopBuild {
       position: new THREE.Vector3(shelfFrontPosition(index).x, 1.2, shelfFrontPosition(index).z),
       radius: 2.2,
     });
-    colliders.push({ minX: x - 1.2, maxX: x + 1.2, minZ: z - 0.35, maxZ: z + 0.35 });
   });
 
   const furnitureDark = new THREE.MeshStandardMaterial({
@@ -478,7 +496,6 @@ export function buildShop(state: GameState): ShopBuild {
     position: new THREE.Vector3(-8.2, 1.1, 1.8),
     radius: 2.4,
   });
-  colliders.push({ minX: -9.5, maxX: -6.9, minZ: 1.3, maxZ: 2.3 });
 
   // Shop computer desk (south-east of the shop floor). Top at y = 0.75.
   scene.add(box(2.6, 0.75, 1.0, COUNTER_MAT, 8.2, 0.38, 1.8));
@@ -529,7 +546,6 @@ export function buildShop(state: GameState): ShopBuild {
     position: new THREE.Vector3(8.2, 1.1, 1.8),
     radius: 2.4,
   });
-  colliders.push({ minX: 6.9, maxX: 9.5, minZ: 1.3, maxZ: 2.3 });
 
   function refreshShelves(current: GameState): void {
     for (const { upperGroup, lowerGroup, slot, statusMat, header } of shelfBoards) {
@@ -603,5 +619,5 @@ export function buildShop(state: GameState): ShopBuild {
   }
   refreshStorage(state);
 
-  return { scene, interactables, crateInteractables, colliders, refreshShelves, refreshStorage };
+  return { scene, interactables, crateInteractables, refreshShelves, refreshStorage };
 }

@@ -17,6 +17,7 @@ import {
   spawnCustomer,
   tickCustomers,
 } from './core/customers.js';
+import { PLAYER_START, resolvePlayerPosition } from './core/layout.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
@@ -100,8 +101,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(0, 1.6, 2.5);
-let yaw = Math.PI; // face -z, into the shop floor
+camera.position.set(PLAYER_START.x, 1.6, PLAYER_START.z);
+let yaw = PLAYER_START.yaw; // face -z, up the central aisle into the shop floor
 let pitch = 0;
 
 const built = buildShop(state);
@@ -504,27 +505,9 @@ function tick(): void {
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * delta);
     camera.position.add(move);
-    camera.position.x = Math.max(-9.6, Math.min(9.6, camera.position.x));
-    camera.position.z = Math.max(-6.6, Math.min(6.6, camera.position.z));
-    for (const box of built.colliders) {
-      const inside =
-        camera.position.x > box.minX - 0.35 &&
-        camera.position.x < box.maxX + 0.35 &&
-        camera.position.z > box.minZ - 0.35 &&
-        camera.position.z < box.maxZ + 0.35;
-      if (!inside) continue;
-      const push = Math.min(
-        camera.position.x - (box.minX - 0.35),
-        box.maxX + 0.35 - camera.position.x,
-        camera.position.z - (box.minZ - 0.35),
-        box.maxZ + 0.35 - camera.position.z,
-      );
-      // Push out along the smallest penetration.
-      if (push === camera.position.x - (box.minX - 0.35)) camera.position.x = box.minX - 0.35;
-      else if (push === box.maxX + 0.35 - camera.position.x) camera.position.x = box.maxX + 0.35;
-      else if (push === camera.position.z - (box.minZ - 0.35)) camera.position.z = box.minZ - 0.35;
-      else camera.position.z = box.maxZ + 0.35;
-    }
+    const resolved = resolvePlayerPosition({ x: camera.position.x, z: camera.position.z });
+    camera.position.x = resolved.x;
+    camera.position.z = resolved.z;
   }
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
   const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;
@@ -575,7 +558,7 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
     teleport(x: number, z: number): void {
       keys.clear();
       camera.position.set(x, 1.6, z);
-      yaw = Math.PI;
+      yaw = PLAYER_START.yaw;
       pitch = 0;
     },
     get pointerLocked(): boolean {
