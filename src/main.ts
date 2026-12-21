@@ -20,6 +20,9 @@ import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
 import { departureMessage, outOfStockMissMessage, queueRowText } from './core/feedback.js';
 import { createSfx, createWebAudioContext } from './audio/sfx.js';
+import { installAudioControls } from './audio/controls.js';
+import { installE2eDebug } from './e2eDebug.js';
+import { PlayerInput } from './input.js';
 import './style.css';
 
 /** localStorage can throw on access in private mode; fall back to a fresh game. */
@@ -96,23 +99,7 @@ const gameOverNode: HTMLElement = gameOverEl;
 const alertsNode: HTMLElement = alertsEl;
 const muteButton: HTMLButtonElement = muteEl;
 
-function syncMuteButton(): void {
-  muteButton.textContent = sfx.muted ? 'Sound: off (M)' : 'Sound: on (M)';
-  muteButton.setAttribute('aria-pressed', String(sfx.muted));
-}
-function toggleMute(): void {
-  sfx.unlock();
-  sfx.toggleMuted();
-  syncMuteButton();
-}
-syncMuteButton();
-muteButton.addEventListener('click', toggleMute);
-// Any gesture may create the audio context; browsers refuse before one.
-for (const type of ['pointerdown', 'keydown'] as const) {
-  window.addEventListener(type, () => {
-    sfx.unlock();
-  });
-}
+installAudioControls(sfx, muteButton);
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -124,8 +111,6 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
 camera.position.set(PLAYER_START.x, 1.6, PLAYER_START.z);
-let yaw = PLAYER_START.yaw; // face -z, up the central aisle into the shop floor
-let pitch = 0;
 
 const built = buildShop(state);
 const scene = built.scene;
@@ -304,7 +289,7 @@ function dismissDaySummary(): void {
     showGameOver();
     return;
   }
-  void gameCanvas.requestPointerLock();
+  input.requestLock();
 }
 
 function showGameOver(): void {
@@ -321,7 +306,7 @@ function showGameOver(): void {
     overlayButton('Continue viewing (Esc)', () => {
       gameOverOpen = false;
       gameOverNode.classList.add('hidden');
-      void gameCanvas.requestPointerLock();
+      input.requestLock();
     }),
   );
   gameOverNode.classList.remove('hidden');
@@ -333,7 +318,7 @@ window.addEventListener('keydown', (event) => {
   else if (event.code === 'Escape' && gameOverOpen) {
     gameOverOpen = false;
     gameOverNode.classList.add('hidden');
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
   }
 });
 
@@ -343,7 +328,7 @@ const orderScreen = createOrderScreen(orderRoot, {
     refreshAll();
   },
   onClose: () => {
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
   },
   toast,
 });
@@ -354,7 +339,7 @@ const checkoutScreen = createCheckoutScreen(checkoutRoot, {
     refreshAll();
   },
   onClose: () => {
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
   },
   toast,
   onSale: () => {
@@ -446,42 +431,24 @@ function handlePutDown(): void {
   refreshAll();
 }
 
-const keys = new Set<string>();
-window.addEventListener('keydown', (event) => {
-  keys.add(event.code);
-  if (document.pointerLockElement !== gameCanvas) return;
-  if (event.code === 'KeyE') {
+const input = new PlayerInput(gameCanvas, {
+  onInteract: () => {
     const target = nearestInteractable();
     if (target) handleInteract(target);
-  } else if (event.code === 'KeyQ') {
-    handlePutDown();
-  }
-});
-window.addEventListener('keydown', (event) => {
-  // Mute works whether or not the mouse is captured, but not while typing.
-  if (event.code !== 'KeyM' || event.repeat) return;
-  if (event.target instanceof HTMLInputElement) return;
-  toggleMute();
-});
-window.addEventListener('keyup', (event) => keys.delete(event.code));
-document.addEventListener('mousemove', (event) => {
-  if (document.pointerLockElement !== gameCanvas) return;
-  yaw -= event.movementX * 0.0022;
-  pitch = Math.max(-1.4, Math.min(1.4, pitch - event.movementY * 0.0022));
-  sceneDirty = true;
+  },
+  onPutDown: handlePutDown,
+  onLook: () => {
+    sceneDirty = true;
+  },
 });
 document.addEventListener('pointerlockchange', () => {
-  captureNode.classList.toggle('hidden', document.pointerLockElement === gameCanvas);
+  captureNode.classList.toggle('hidden', input.locked);
 });
 gameCanvas.addEventListener('click', () => {
-  if (document.pointerLockElement !== gameCanvas) {
-    void gameCanvas.requestPointerLock();
-  }
+  input.requestLock();
 });
 captureNode.addEventListener('click', () => {
-  if (document.pointerLockElement !== gameCanvas) {
-    void gameCanvas.requestPointerLock();
-  }
+  input.requestLock();
 });
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -569,7 +536,7 @@ function simulate(delta: number): void {
 
 function simulationPaused(): boolean {
   return isSimulationPaused({
-    pointerLocked: document.pointerLockElement === gameCanvas,
+    pointerLocked: input.locked,
     orderScreenOpen: orderScreen.isOpen,
     checkoutScreenOpen: checkoutScreen.isOpen,
     daySummaryOpen: summaryOpen,
@@ -585,14 +552,14 @@ function tick(): void {
   if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   renderQueue();
   customerRenderer.update(state);
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2;
-  const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const speed = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') ? 6 : 3.2;
+  const forward = new THREE.Vector3(-Math.sin(input.yaw), 0, -Math.cos(input.yaw));
   const right = new THREE.Vector3(-forward.z, 0, forward.x);
   const move = new THREE.Vector3();
-  if (keys.has('KeyW')) move.add(forward);
-  if (keys.has('KeyS')) move.sub(forward);
-  if (keys.has('KeyD')) move.add(right);
-  if (keys.has('KeyA')) move.sub(right);
+  if (input.keys.has('KeyW')) move.add(forward);
+  if (input.keys.has('KeyS')) move.sub(forward);
+  if (input.keys.has('KeyD')) move.add(right);
+  if (input.keys.has('KeyA')) move.sub(right);
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * delta);
     const before = { x: camera.position.x, z: camera.position.z };
@@ -608,8 +575,8 @@ function tick(): void {
       sfx.play('footstep');
     }
   }
-  camera.rotation.set(pitch, yaw, 0, 'YXZ');
-  const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;
+  camera.rotation.set(input.pitch, input.yaw, 0, 'YXZ');
+  const target = input.locked ? nearestInteractable() : null;
   const carrying = carriedCrate(state) !== null;
   promptNode.textContent = target
     ? `Press E — ${target.label}${carrying ? ' • Press Q — Put crate down' : ''}`
@@ -626,97 +593,23 @@ function tick(): void {
 refreshAll();
 tick();
 
-/**
- * E2E seam: only installed when the page is loaded with `?e2e=1` (the
- * Playwright suite). Exposes live state and a teleport for the player so
- * tests can reach interactables deterministically; all actions still go
- * through the real keyboard, pointer-lock and DOM paths.
- */
-interface TechShopDebug {
-  readonly state: GameState;
-  teleport(x: number, z: number): void;
-  readonly pointerLocked: boolean;
-  /** Renderer statistics (#15 leak check): geometries/textures/calls. */
-  readonly rendererInfo: {
-    readonly calls: number;
-    readonly triangles: number;
-    readonly geometries: number;
-    readonly textures: number;
-  };
-  /** Re-run shelf + storage refreshes against current state (e2e only). */
-  refresh(): void;
-  /**
-   * Run the real simulation forward in fixed 0.1s steps until a customer
-   * is queued at the till or `maxSeconds` of game time pass; returns the
-   * game seconds advanced. Game time otherwise advances with the frame
-   * rate (capped per frame), so on a slow software-rendered CI runner it
-   * runs well below wall-clock speed and fixed wall-clock waits for
-   * customers time out (#31). Throws while the simulation is paused (#25) so a
-   * lost pointer lock fails loudly instead of silently stalling.
-   */
-  advanceUntilQueued(maxSeconds: number): number;
-  /**
-   * Run the real simulation forward exactly `seconds` of game time in the
-   * same fixed 0.1s steps, for tests that need game time to pass (patience
-   * running out) without waiting on the frame rate (#31). Throws while the
-   * simulation is paused (#25).
-   */
-  advance(seconds: number): void;
-}
-
-/**
- * E2E only: step the real simulation in fixed 0.1s steps for up to
- * `maxSeconds` of game time, stopping early once `done()` holds; returns
- * the game seconds advanced. Refuses to run while paused (#25) so a lost
- * pointer lock fails loudly instead of silently stalling.
- */
-function stepFixed(maxSeconds: number, done: () => boolean): number {
-  if (simulationPaused()) throw new Error('e2e step: simulation is paused');
-  const step = 0.1;
-  let advanced = 0;
-  while (advanced < maxSeconds - 1e-9) {
-    if (done()) break;
-    simulate(step);
-    advanced += step;
-  }
-  return advanced;
-}
-
-declare global {
-  interface Window {
-    __techshop?: TechShopDebug;
-  }
-}
-
 if (new URLSearchParams(window.location.search).has('e2e')) {
-  window.__techshop = {
+  installE2eDebug({
     state,
-    teleport(x: number, z: number): void {
-      keys.clear();
+    teleport(x, z) {
+      input.reset();
       camera.position.set(x, 1.6, z);
-      yaw = PLAYER_START.yaw;
-      pitch = 0;
       sceneDirty = true;
     },
-    get pointerLocked(): boolean {
-      return document.pointerLockElement === gameCanvas;
-    },
-    get rendererInfo() {
-      return {
-        calls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
-        geometries: renderer.info.memory.geometries,
-        textures: renderer.info.memory.textures,
-      };
-    },
-    refresh(): void {
-      refreshAll();
-    },
-    advanceUntilQueued(maxSeconds: number): number {
-      return stepFixed(maxSeconds, () => queuedCustomers(state).length > 0);
-    },
-    advance(seconds: number): void {
-      stepFixed(seconds, () => false);
-    },
-  };
+    pointerLocked: () => input.locked,
+    rendererInfo: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    }),
+    refresh: refreshAll,
+    paused: simulationPaused,
+    simulate,
+  });
 }
