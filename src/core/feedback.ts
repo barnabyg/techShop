@@ -1,6 +1,12 @@
-import { productById } from './catalogue.js';
+import { productById, sellPrice } from './catalogue.js';
 import { basketTotal } from './checkout.js';
-import { priceDemandFactor, type Customer, type CustomerEvent } from './customers.js';
+import {
+  PRICE_DEMAND_FLOOR,
+  PRICE_DEMAND_SLOPE,
+  priceDemandFactor,
+  type Customer,
+  type CustomerEvent,
+} from './customers.js';
 import type { GameState } from './state.js';
 
 /**
@@ -42,19 +48,19 @@ export function queueRowText(state: GameState, customer: Customer, index: number
   return `${String(index + 1)}. ${itemCount(units)}, £${total.toFixed(2)} — ${String(Math.ceil(customer.patience))}s`;
 }
 
-export const PRICE_DEMAND_EXPLANATION =
-  'Pricing below the default does not attract more customers. Each 10% above the default cuts the chance a customer buys by 12%, down to a 5% floor.';
+const percent = (fraction: number): string => `${String(Math.round(fraction * 100))}%`;
+
+export const PRICE_DEMAND_EXPLANATION = `Pricing below the default does not attract more customers. Each 10% above the default cuts the chance a customer buys by ${percent(PRICE_DEMAND_SLOPE / 10)}, down to a ${percent(PRICE_DEMAND_FLOOR)} floor.`;
 
 /** Expected-demand indicator for a product at its current sell price. */
 export function priceDemandHint(state: GameState, productId: string): string {
   const product = productById(productId);
-  const price = state.prices[productId] ?? product.defaultSellPrice;
-  const percent = Math.round(priceDemandFactor(state, productId) * 100);
+  const price = sellPrice(state, productId);
   const note =
     price > product.defaultSellPrice
       ? 'above default'
       : price < product.defaultSellPrice
         ? 'below default adds no demand'
         : 'at default price';
-  return `Demand ${String(percent)}% — ${note}`;
+  return `Demand ${percent(priceDemandFactor(state, productId))} — ${note}`;
 }

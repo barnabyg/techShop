@@ -5,7 +5,7 @@ import {
   type GameState,
   type ShelfSlot,
 } from '../core/state.js';
-import { TIERS, productById, type Product, type Tier } from '../core/catalogue.js';
+import { TIERS, productById, sellPrice, type Product, type Tier } from '../core/catalogue.js';
 import { stockLevel } from '../core/inventory.js';
 import {
   BACK_ROOM_DOOR_HINGE,
@@ -494,7 +494,7 @@ export function buildShop(state: GameState): ShopBuild {
     scene.add(box(1.2, 0.09, 0.06, statusMat, x, 1.98, spineZ)); // stock-level cue
     // Header sign on the uprights, printed on both faces.
     scene.add(box(2.3, 0.38, 0.03, GONDOLA_FRAME_MAT, x, 2.25, spineZ));
-    const price = state.prices[product.id] ?? product.defaultSellPrice;
+    const price = sellPrice(state, product.id);
     const headerMaterial = shelfHeaderMaterial(product, price);
     const headers = [1, -1].map((face) => {
       const header = new THREE.Mesh(cachedPlaneGeometry(2.2, 0.34), headerMaterial);
@@ -654,7 +654,7 @@ export function buildShop(state: GameState): ShopBuild {
         }
       }
       // Redraw the header and price edges only when the price changed.
-      const price = current.prices[product.id] ?? product.defaultSellPrice;
+      const price = sellPrice(current, product.id);
       if (price !== board.shownPrice) {
         board.shownPrice = price;
         replaceMaterial(board.headers, shelfHeaderMaterial(product, price));

@@ -1,4 +1,4 @@
-import { isTierUnlocked, latchTierUnlocks, productById } from './catalogue.js';
+import { isTierUnlocked, latchTierUnlocks, productById, sellPrice } from './catalogue.js';
 import { queuedCustomers, type BasketItem, type Customer } from './customers.js';
 import type { GameState } from './state.js';
 import type { Result } from './inventory.js';
@@ -46,13 +46,9 @@ export function clampReputation(value: number): number {
   return Math.max(MIN_REPUTATION, Math.min(MAX_REPUTATION, value));
 }
 
-function unitPrice(state: GameState, productId: string): number {
-  return state.prices[productId] ?? productById(productId).defaultSellPrice;
-}
-
 export function basketLines(state: GameState, customer: Customer): BasketLine[] {
   return customer.basket.map((item: BasketItem) => {
-    const price = unitPrice(state, item.productId);
+    const price = sellPrice(state, item.productId);
     return {
       productId: item.productId,
       name: productById(item.productId).name,

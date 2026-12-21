@@ -1,4 +1,4 @@
-import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
+import { CATALOGUE, isTierUnlocked, productById, sellPrice } from './catalogue.js';
 import {
   customerCanWalkStraight,
   customerRoute,
@@ -110,15 +110,19 @@ function nextCustomerId(state: GameState): string {
   return `customer-${String(max + 1)}`;
 }
 
+/** Pick chance lost per unit of price ratio above the default sell price. */
+export const PRICE_DEMAND_SLOPE = 1.2;
+/** Pick-chance multiplier never falls below this, however high the price. */
+export const PRICE_DEMAND_FLOOR = 0.05;
+
 /**
  * Price multiplier on pick chance: 1 at or below the default sell price,
- * falling 1.2 per unit of price ratio above it, floored at 0.05.
+ * falling PRICE_DEMAND_SLOPE per unit of price ratio above it, floored at
+ * PRICE_DEMAND_FLOOR.
  */
 export function priceDemandFactor(state: GameState, productId: string): number {
-  const product = productById(productId);
-  const current = state.prices[product.id] ?? product.defaultSellPrice;
-  const ratio = current / product.defaultSellPrice;
-  return Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
+  const ratio = sellPrice(state, productId) / productById(productId).defaultSellPrice;
+  return Math.max(PRICE_DEMAND_FLOOR, Math.min(1, 1 - (ratio - 1) * PRICE_DEMAND_SLOPE));
 }
 
 /**

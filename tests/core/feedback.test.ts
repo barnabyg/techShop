@@ -93,6 +93,9 @@ describe('priceDemandHint', () => {
   it('explains the pricing rule', () => {
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/below the default/i);
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/above/i);
+    // Worked example: +10% price = ratio 1.1 → factor 1 - 0.1 * 1.2 = 0.88.
+    expect(PRICE_DEMAND_EXPLANATION).toContain('cuts the chance a customer buys by 12%');
+    expect(PRICE_DEMAND_EXPLANATION).toContain('5% floor');
   });
 });
 

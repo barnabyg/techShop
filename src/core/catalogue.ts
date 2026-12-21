@@ -187,6 +187,14 @@ export function latchTierUnlocks(state: {
   return latched;
 }
 
+/** The player's sell price for a product, or its default when unset. */
+export function sellPrice(
+  state: { readonly prices: Readonly<Record<string, number>> },
+  productId: string,
+): number {
+  return state.prices[productId] ?? productById(productId).defaultSellPrice;
+}
+
 export function productById(id: string): Product {
   const product = CATALOGUE.find((entry) => entry.id === id);
   if (!product) throw new Error(`Unknown product: ${id}`);
