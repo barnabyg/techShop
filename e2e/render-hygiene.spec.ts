@@ -31,6 +31,9 @@ async function openShop(page: Page): Promise<void> {
   await expect(page.locator('#game')).toBeVisible();
   // Click in: the simulation is paused behind the start prompt (#25), and
   // the batches below need patience to tick down and customers to leave.
+  // Wait for main.ts to finish wiring input (the handle is installed last):
+  // under parallel load an early click can land before the listener exists.
+  await page.waitForFunction(() => '__techshop' in window, null, { timeout: 30_000 });
   await page.mouse.click(640, 360);
   await page.waitForFunction(
     () => document.pointerLockElement === document.getElementById('game'),
@@ -224,7 +227,7 @@ test('HUD and queue are only rebuilt when their values change', async ({ page })
       id: 'e2e-pinned',
       phase: 'queued',
       wantedProductId: 'mouse',
-      basket: [],
+      basket: [{ productId: 'mouse', quantity: 1 }],
       position: { x: -7.6, z: 2.9 },
       facing: 0,
       speed: 1.2,
@@ -247,7 +250,9 @@ test('HUD and queue are only rebuilt when their values change', async ({ page })
     };
     handle.state.customers.push(customer);
   });
-  await expect(page.locator('#queue')).toContainText('e2e-pinned — 30s');
+  // Player-facing queue rows (#28): basket size and total, never the id.
+  await expect(page.locator('#queue')).toContainText('1. 1 item, £15.00 — 30s');
+  await expect(page.locator('#queue')).not.toContainText('e2e-pinned');
 
   expect(await mutationsOver(page, '#queue', 1_000)).toBe(0);
 
@@ -257,6 +262,6 @@ test('HUD and queue are only rebuilt when their values change', async ({ page })
     const handle = (window as unknown as { __techshop?: Handle }).__techshop;
     if (handle) handle.state.cash = 300;
   });
-  await expect(page.locator('#queue')).toContainText('e2e-pinned — 12s');
+  await expect(page.locator('#queue')).toContainText('1. 1 item, £15.00 — 12s');
   await expect(page.locator('#hud')).toContainText('Cash£300.00');
 });

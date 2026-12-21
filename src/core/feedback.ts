@@ -1,0 +1,55 @@
+import { productById } from './catalogue.js';
+import { basketTotal } from './checkout.js';
+import { priceDemandFactor, type Customer, type CustomerEvent } from './customers.js';
+import type { GameState } from './state.js';
+
+/**
+ * Player-facing wording for game events (#28). Pure, so the exact text the
+ * HUD, toasts and ordering screen show is covered by headless tests.
+ */
+
+type LeftEvent = Extract<CustomerEvent, { type: 'left' }>;
+
+function productName(productId: string | undefined): string {
+  return productId === undefined ? 'their item' : productById(productId).name;
+}
+
+/** Toast text for a customer walking out. */
+export function departureMessage(event: LeftEvent): string {
+  switch (event.reason) {
+    case 'out-of-stock':
+      return `A customer left — ${productName(event.productId)} out of stock`;
+    case 'low-stock':
+      return `A customer left — too few ${productName(event.productId)} on the shelf`;
+    case 'price':
+      return `A customer left — ${productName(event.productId)} too expensive`;
+    case 'reputation':
+      return "A customer left — not sold on the shop's reputation";
+    case 'patience':
+      return 'A customer left the queue — waited too long';
+  }
+}
+
+/** One till-queue row: position, basket size and total, patience left. */
+export function queueRowText(state: GameState, customer: Customer, index: number): string {
+  const units = customer.basket.reduce((sum, item) => sum + item.quantity, 0);
+  const total = basketTotal(state, customer);
+  return `${String(index + 1)}. ${String(units)} ${units === 1 ? 'item' : 'items'}, £${total.toFixed(2)} — ${String(Math.ceil(customer.patience))}s`;
+}
+
+export const PRICE_DEMAND_EXPLANATION =
+  'Pricing below the default does not attract more customers. Each 10% above the default cuts the chance a customer buys by 12%, down to a 5% floor.';
+
+/** Expected-demand indicator for a product at its current sell price. */
+export function priceDemandHint(state: GameState, productId: string): string {
+  const product = productById(productId);
+  const price = state.prices[productId] ?? product.defaultSellPrice;
+  const percent = Math.round(priceDemandFactor(state, productId) * 100);
+  const note =
+    price > product.defaultSellPrice
+      ? 'above default'
+      : price < product.defaultSellPrice
+        ? 'below default adds no demand'
+        : 'at default price';
+  return `Demand ${String(percent)}% — ${note}`;
+}
