@@ -3,7 +3,9 @@ import { expect, test, type Page } from '@playwright/test';
 /**
  * Game feel (#28): mute toggle persistence, departure alerts and pricing
  * guidance, driven through the real built app. Customers are injected as
- * fixtures through the `?e2e=1` state handle; the real loop does the rest.
+ * fixtures through the `?e2e=1` state handle, and game time is stepped
+ * with `advance` rather than waited for: game time tracks the frame rate,
+ * which on a software-rendered CI runner is well below real time (#31).
  */
 
 interface Handle {
@@ -12,6 +14,7 @@ interface Handle {
     shelves: { productId: string; stock: number }[];
   };
   teleport(x: number, z: number): void;
+  advance(seconds: number): void;
 }
 
 async function clickIn(page: Page): Promise<void> {
@@ -65,6 +68,8 @@ test('an out-of-stock walk-out shows an alert naming the product', async ({ page
       pickAttempted: false,
       queueIndex: 0,
     });
+    // Step the simulation so the pick is attempted against the empty shelf.
+    handle.advance(1);
   });
   await expect(page.locator('#alerts')).toContainText(
     'A customer left — Stereo Headset out of stock',
