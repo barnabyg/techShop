@@ -82,6 +82,41 @@ body {
   z-index: 10;
 }
 
+/* Customer departure alerts (#28): a separate feed so they never hide the
+   action toast the player just triggered. */
+#alerts {
+  position: fixed;
+  bottom: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#alerts .alert {
+  padding: 8px 14px;
+  background: rgb(60 22 18 / 88%);
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+#mute {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 20;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(17 21 28 / 78%);
+  color: #f5f2ea;
+  cursor: pointer;
+  font-size: 13px;
+}
+
 #queue {
   position: fixed;
   top: 16px;
@@ -152,6 +187,21 @@ body {
 
 .order-tier h3 {
   margin: 0 0 10px;
+}
+
+.order-pricing-hint {
+  color: #b9c0c9;
+  margin: 0;
+  font-size: 14px;
+}
+
+.order-demand {
+  color: #8fd6a0;
+  font-size: 13px;
+}
+
+.order-demand[data-reduced='true'] {
+  color: #ffc07a;
 }
 
 .order-locked {

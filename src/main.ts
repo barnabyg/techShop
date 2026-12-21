@@ -26,6 +26,8 @@ import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js'
 import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
 import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
+import { departureMessage, queueRowText } from './core/feedback.js';
+import { createSfx, createWebAudioContext } from './audio/sfx.js';
 import './style.css';
 
 /** localStorage can throw on access in private mode; fall back to a fresh game. */
@@ -49,6 +51,9 @@ function loadInitialState(): GameState {
 
 const state: GameState = loadInitialState();
 
+/** Sound effects (#28): silent until the first user gesture. */
+const sfx = createSfx({ storage: safeStorage(), createContext: createWebAudioContext });
+
 function autosave(): void {
   const storage = safeStorage();
   if (!storage) return;
@@ -68,6 +73,8 @@ const checkoutScreenEl = document.getElementById('checkout-screen');
 const queueEl = document.getElementById('queue');
 const daySummaryEl = document.getElementById('day-summary');
 const gameOverEl = document.getElementById('game-over');
+const alertsEl = document.getElementById('alerts');
+const muteEl = document.getElementById('mute');
 if (
   !(canvas instanceof HTMLCanvasElement) ||
   !hud ||
@@ -78,7 +85,9 @@ if (
   !checkoutScreenEl ||
   !queueEl ||
   !daySummaryEl ||
-  !gameOverEl
+  !gameOverEl ||
+  !alertsEl ||
+  !(muteEl instanceof HTMLButtonElement)
 ) {
   throw new Error('Missing required DOM elements');
 }
@@ -92,6 +101,26 @@ const checkoutRoot: HTMLElement = checkoutScreenEl;
 const queueNode: HTMLElement = queueEl;
 const daySummaryNode: HTMLElement = daySummaryEl;
 const gameOverNode: HTMLElement = gameOverEl;
+const alertsNode: HTMLElement = alertsEl;
+const muteButton: HTMLButtonElement = muteEl;
+
+function syncMuteButton(): void {
+  muteButton.textContent = sfx.muted ? 'Sound: off (M)' : 'Sound: on (M)';
+  muteButton.setAttribute('aria-pressed', String(sfx.muted));
+}
+function toggleMute(): void {
+  sfx.unlock();
+  sfx.toggleMuted();
+  syncMuteButton();
+}
+syncMuteButton();
+muteButton.addEventListener('click', toggleMute);
+// Any gesture may create the audio context; browsers refuse before one.
+for (const type of ['pointerdown', 'keydown'] as const) {
+  window.addEventListener(type, () => {
+    sfx.unlock();
+  });
+}
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -209,6 +238,20 @@ function toast(message: string): void {
   }, 2500);
 }
 
+const ALERT_SECONDS = 4;
+const MAX_ALERTS = 3;
+/** Customer departure alerts (#28), kept apart from the action toast. */
+function showAlert(message: string): void {
+  const item = document.createElement('div');
+  item.className = 'alert';
+  item.textContent = message;
+  alertsNode.append(item);
+  while (alertsNode.children.length > MAX_ALERTS) alertsNode.firstElementChild?.remove();
+  setTimeout(() => {
+    item.remove();
+  }, ALERT_SECONDS * 1000);
+}
+
 let summaryOpen = false;
 let gameOverOpen = false;
 let gameOverShown = false;
@@ -313,6 +356,9 @@ const checkoutScreen = createCheckoutScreen(checkoutRoot, {
     void gameCanvas.requestPointerLock();
   },
   toast,
+  onSale: () => {
+    sfx.play('sale');
+  },
 });
 
 function nearestInteractable(): Interactable | null {
@@ -356,6 +402,7 @@ function handleInteract(target: Interactable): void {
         );
         break;
       }
+      sfx.play('restock');
       toast(
         result.value.remainingInCrate > 0
           ? `Restocked ${String(result.value.moved)} ${productById(crate.productId).name}(s); ${String(result.value.remainingInCrate)} left in the crate.`
@@ -374,6 +421,7 @@ function handleInteract(target: Interactable): void {
         toast(result.reason);
         break;
       }
+      sfx.play('pickUp');
       const crate = carriedCrate(state);
       toast(
         crate
@@ -392,6 +440,7 @@ function handlePutDown(): void {
     toast(result.reason);
     return;
   }
+  sfx.play('putDown');
   toast(`Put down ${productById(result.value.productId).name} x${String(result.value.quantity)}.`);
   refreshAll();
 }
@@ -406,6 +455,12 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'KeyQ') {
     handlePutDown();
   }
+});
+window.addEventListener('keydown', (event) => {
+  // Mute works whether or not the mouse is captured, but not while typing.
+  if (event.code !== 'KeyM' || event.repeat) return;
+  if (event.target instanceof HTMLInputElement) return;
+  toggleMute();
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
 document.addEventListener('mousemove', (event) => {
@@ -441,7 +496,7 @@ let autosaveTimer = 0;
 function renderQueue(): void {
   const rows = queuedCustomers(state).map((customer, index) => ({
     low: customer.patience < 10,
-    text: `${String(index + 1)}. ${customer.id} — ${String(Math.ceil(customer.patience))}s`,
+    text: queueRowText(state, customer, index),
   }));
   const key = JSON.stringify(rows);
   if (key === lastQueueKey) return;
@@ -460,6 +515,9 @@ function renderQueue(): void {
     queueNode.append(row);
   }
 }
+
+const STRIDE_METRES = 0.75;
+let strideDistance = 0;
 
 const clock = new THREE.Clock();
 /**
@@ -497,9 +555,10 @@ function simulate(delta: number): void {
   }
   const customerEvents = tickCustomers(state, delta, Math.random);
   for (const event of customerEvents) {
-    if (event.type === 'left' && event.reason === 'patience') {
-      applyPatienceDeparture(state, event.customerId);
-    }
+    if (event.type !== 'left') continue;
+    if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
+    showAlert(departureMessage(event));
+    sfx.play('walkOut');
   }
   if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
   applyEmptyShelfDrag(state, delta);
@@ -529,10 +588,17 @@ function tick(): void {
   if (keys.has('KeyA')) move.sub(right);
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * delta);
+    const before = { x: camera.position.x, z: camera.position.z };
     camera.position.add(move);
     const resolved = resolvePlayerPosition({ x: camera.position.x, z: camera.position.z });
     camera.position.x = resolved.x;
     camera.position.z = resolved.z;
+    // One footstep per stride actually walked (not while pushing a wall).
+    strideDistance += Math.hypot(resolved.x - before.x, resolved.z - before.z);
+    if (strideDistance >= STRIDE_METRES) {
+      strideDistance = 0;
+      sfx.play('footstep');
+    }
   }
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
   const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;

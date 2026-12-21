@@ -7,6 +7,8 @@ export interface CheckoutScreenDeps {
   onStateChanged: () => void;
   onClose: () => void;
   toast: (message: string) => void;
+  /** Called after a successful sale, e.g. to play the till sound (#28). */
+  onSale?: () => void;
 }
 
 export interface CheckoutScreen {
@@ -49,7 +51,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
   function render(): void {
     const front = frontCustomer(deps.state);
     const customerName = header.querySelector('.checkout-customer');
-    if (customerName) customerName.textContent = front ? `Customer: ${front.id}` : '';
+    if (customerName) customerName.textContent = front ? 'Front of the queue' : '';
     body.textContent = '';
     if (!front) {
       body.append(element('p', 'checkout-empty', 'No customer is at the front of the queue.'));
@@ -96,7 +98,11 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
       render();
       return;
     }
-    deps.toast(`Sale complete: ${money(result.value.total)} from ${result.value.customerId}.`);
+    const units = result.value.units;
+    deps.toast(
+      `Sale complete: ${money(result.value.total)} for ${String(units)} ${units === 1 ? 'item' : 'items'}.`,
+    );
+    deps.onSale?.();
     deps.onStateChanged();
     close();
   });
