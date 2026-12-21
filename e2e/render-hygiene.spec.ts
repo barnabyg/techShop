@@ -26,6 +26,14 @@ interface Handle {
 async function openShop(page: Page): Promise<void> {
   await page.goto('/?e2e=1');
   await expect(page.locator('#game')).toBeVisible();
+  // Click in: the simulation is paused behind the start prompt (#25), and
+  // the batches below need patience to tick down and customers to leave.
+  await page.mouse.click(640, 360);
+  await page.waitForFunction(
+    () => document.pointerLockElement === document.getElementById('game'),
+    null,
+    { timeout: 10_000 },
+  );
   await page.evaluate(() => {
     const handle = (window as unknown as { __techshop?: Handle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
