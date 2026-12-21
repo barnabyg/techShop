@@ -14,7 +14,8 @@ import {
   SHOPFRONT_DOOR_HALF_WIDTH,
   SHOPFRONT_DOOR_X,
 } from '../core/layout.js';
-import { buildProduct } from './products.js';
+import { buildProduct, buildShelfFacing } from './products.js';
+import { facingPitch, shelfFacings } from './shelfFacings.js';
 import { createScreenUiMaterial } from './screenUi.js';
 import {
   BACK_ROOM_FLOOR_MAT,
@@ -22,8 +23,12 @@ import {
   CEILING_MAT,
   COUNTER_MAT,
   FLOOR_MAT,
+  GONDOLA_BACK_MAT,
+  GONDOLA_DECK_MAT,
+  GONDOLA_FRAME_MAT,
   HOUSING_MAT,
   SHELF_MAT,
+  SLATWALL_MAT,
   WALL_MAT,
   cachedBoxGeometry,
   cachedPlaneGeometry,
@@ -97,7 +102,8 @@ const TIER_COLOURS: Record<Tier, number> = {
 /**
  * Shelf header: product name on one line, current price and tier on the
  * second. A fresh material/texture per call, so refreshShelves can swap
- * it in on price changes and dispose the previous one.
+ * it in on price changes and dispose the previous one; both faces of the
+ * header sign share it.
  */
 function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement('canvas');
@@ -126,6 +132,52 @@ function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandar
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
+}
+
+/** Deck heights (top surfaces) of a gondola bay's two product shelves. */
+const SHELF_UPPER_DECK_Y = 1.22;
+const SHELF_LOWER_DECK_Y = 0.57;
+/** Depth between the slatwall face and the deck's front lip. */
+const SHELF_DECK_DEPTH = 0.56;
+
+/**
+ * Price-edge strip (#29): dark rail with a yellow shelf-edge ticket under
+ * each facing. The texture spans the 2.3 m strip, so ticket u-positions
+ * follow the facing x-positions from shelfFacings.
+ */
+function priceEdgeMaterial(price: number, capacity: number): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.fillStyle = '#1c2024';
+  ctx.fillRect(0, 0, 1024, 32);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 22px sans-serif';
+  const columns = shelfFacings(capacity, capacity).filter((facing) => facing.board === 'upper');
+  for (const { x } of columns) {
+    const u = ((x + 1.15) / 2.3) * 1024;
+    ctx.fillStyle = '#ffd43b';
+    ctx.fillRect(u - 60, 3, 120, 26);
+    ctx.fillStyle = '#1c2024';
+    ctx.fillText(`£${price.toFixed(2)}`, u, 17);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.5 });
+}
+
+/** Swap one shared material onto `meshes`, disposing the old one and its map. */
+function replaceMaterial(meshes: THREE.Mesh[], material: THREE.MeshStandardMaterial): void {
+  const old = meshes[0]?.material as THREE.MeshStandardMaterial | undefined;
+  for (const mesh of meshes) mesh.material = material;
+  if (old) {
+    old.map?.dispose();
+    old.dispose();
+  }
 }
 
 /** Fascia banner: the shop name in large letters above the shopfront window. */
@@ -396,44 +448,80 @@ export function buildShop(state: GameState): ShopBuild {
     lowerGroup: THREE.Group;
     slot: ShelfSlot;
     statusMat: THREE.MeshStandardMaterial;
-    header: THREE.Mesh;
+    headers: THREE.Mesh[];
+    edgeStrips: THREE.Mesh[];
+    /** Last values drawn, so refreshes skip unchanged bays (-1 = never). */
+    shownStock: number;
+    shownPrice: number;
   }[] = [];
   state.shelves.forEach((slot, index) => {
     const { x, z } = shelfPosition(index);
     const product = productById(slot.productId);
-    scene.add(box(2.4, 1.9, 0.08, SHELF_MAT, x, 0.95, z - 0.3)); // back panel
-    scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x - 1.16, 0.95, z)); // side posts
-    scene.add(box(0.08, 1.9, 0.7, SHELF_MAT, x + 1.16, 0.95, z));
-    scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 1.2, z)); // upper board
-    scene.add(box(2.4, 0.06, 0.7, BOARD_MAT, x, 0.55, z)); // lower board
-    // End caps capping each board end.
-    for (const boardTop of [1.23, 0.58]) {
-      for (const endX of [x - 1.2, x + 1.2]) {
-        scene.add(box(0.06, 0.28, 0.7, SHELF_MAT, endX, boardTop + 0.14, z));
+    // Retail gondola (#29), inside the layout.ts footprint (x ±1.2, z ±0.35).
+    // Front (shop-floor side) is +z; the spine sits towards -z.
+    const spineZ = z - 0.29;
+    scene.add(box(2.36, 0.12, 0.66, GONDOLA_FRAME_MAT, x, 0.06, z)); // base plinth
+    scene.add(box(2.3, 0.03, 0.6, GONDOLA_DECK_MAT, x, 0.135, z + 0.02)); // base deck
+    scene.add(box(2.3, 1.7, 0.03, SLATWALL_MAT, x, 0.97, spineZ + 0.025)); // slatwall
+    // Finished back panel: the face seen from the shopfront window.
+    scene.add(box(2.3, 1.78, 0.03, GONDOLA_BACK_MAT, x, 1.01, spineZ - 0.02));
+    for (const side of [-1, 1]) {
+      // Uprights run up past the spine to carry the header sign.
+      scene.add(box(0.06, 2.45, 0.08, GONDOLA_FRAME_MAT, x + side * 1.17, 1.225, spineZ));
+    }
+    for (const deckY of [SHELF_UPPER_DECK_Y, SHELF_LOWER_DECK_Y]) {
+      scene.add(box(2.3, 0.04, 0.6, GONDOLA_DECK_MAT, x, deckY - 0.02, z + 0.02));
+      // Cantilever brackets under each deck end, hooked into the uprights.
+      for (const side of [-1, 1]) {
+        scene.add(box(0.03, 0.1, 0.56, GONDOLA_FRAME_MAT, x + side * 1.12, deckY - 0.09, z));
       }
     }
-    // Tier-colour stripe on the back panel, above the upper board.
+    // Tier-colour band across the top of the spine, on both faces.
     const stripeMat = new THREE.MeshStandardMaterial({
       color: TIER_COLOURS[product.tier],
       roughness: 0.6,
     });
-    scene.add(box(2.4, 0.09, 0.03, stripeMat, x, 1.85, z - 0.245));
+    scene.add(box(2.3, 0.09, 0.012, stripeMat, x, 1.84, spineZ + 0.046));
+    scene.add(box(2.3, 0.09, 0.012, stripeMat, x, 1.84, spineZ - 0.041));
+    // Products stand in front of the slatwall, front edge flush with the deck.
     const upperGroup = new THREE.Group();
-    upperGroup.position.set(x, 1.23, z + 0.05);
+    upperGroup.position.set(x, SHELF_UPPER_DECK_Y, z + 0.035);
     scene.add(upperGroup);
     const lowerGroup = new THREE.Group();
-    lowerGroup.position.set(x, 0.58, z + 0.05);
+    lowerGroup.position.set(x, SHELF_LOWER_DECK_Y, z + 0.035);
     scene.add(lowerGroup);
     const statusMat = new THREE.MeshStandardMaterial({ emissive: 0x000000 });
-    scene.add(box(1.2, 0.09, 0.04, statusMat, x, 1.98, z + 0.42)); // stock-level cue
-    const header = new THREE.Mesh(
-      cachedPlaneGeometry(2.2, 0.34),
-      shelfHeaderMaterial(product, state.prices[product.id] ?? product.defaultSellPrice),
-    );
-    header.position.set(x, 2.25, z + 0.42);
-    header.receiveShadow = true;
-    scene.add(header);
-    shelfBoards.push({ upperGroup, lowerGroup, slot, statusMat, header });
+    scene.add(box(1.2, 0.09, 0.06, statusMat, x, 1.98, spineZ)); // stock-level cue
+    // Header sign on the uprights, printed on both faces.
+    scene.add(box(2.3, 0.38, 0.03, GONDOLA_FRAME_MAT, x, 2.25, spineZ));
+    const price = state.prices[product.id] ?? product.defaultSellPrice;
+    const headerMaterial = shelfHeaderMaterial(product, price);
+    const headers = [1, -1].map((face) => {
+      const header = new THREE.Mesh(cachedPlaneGeometry(2.2, 0.34), headerMaterial);
+      header.position.set(x, 2.25, spineZ + face * 0.017);
+      if (face < 0) header.rotation.y = Math.PI;
+      header.receiveShadow = true;
+      scene.add(header);
+      return header;
+    });
+    // Price-edge strips along each deck's front lip, one ticket per facing.
+    const edgeMaterial = priceEdgeMaterial(price, slot.capacity);
+    const edgeStrips = [SHELF_UPPER_DECK_Y, SHELF_LOWER_DECK_Y].map((deckY) => {
+      const strip = new THREE.Mesh(cachedBoxGeometry(2.3, 0.06, 0.012), edgeMaterial);
+      strip.position.set(x, deckY - 0.02, z + 0.326);
+      scene.add(strip);
+      return strip;
+    });
+    shelfBoards.push({
+      upperGroup,
+      lowerGroup,
+      slot,
+      statusMat,
+      headers,
+      edgeStrips,
+      shownStock: -1,
+      shownPrice: price,
+    });
     interactables.push({
       id: `shelf:${slot.id}`,
       kind: 'shelf',
@@ -548,36 +636,31 @@ export function buildShop(state: GameState): ShopBuild {
   });
 
   function refreshShelves(current: GameState): void {
-    for (const { upperGroup, lowerGroup, slot, statusMat, header } of shelfBoards) {
+    for (const board of shelfBoards) {
+      const { upperGroup, lowerGroup, slot, statusMat } = board;
       const live = current.shelves.find((entry) => entry.id === slot.id);
-      disposeGroupContents(upperGroup);
-      disposeGroupContents(lowerGroup);
       const count = live?.stock ?? 0;
-      // Upper board gets the ceil half, lower the floor half (8 -> 4 + 4),
-      // each in a 4-column grid.
-      const upperCount = Math.ceil(count / 2);
-      const lowerCount = count - upperCount;
+      const capacity = live?.capacity ?? slot.capacity;
       const product = productById(slot.productId);
-      for (let i = 0; i < upperCount; i++) {
-        const item = buildProduct(product.shape);
-        item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
-        upperGroup.add(item);
+      if (count !== board.shownStock) {
+        board.shownStock = count;
+        disposeGroupContents(upperGroup);
+        disposeGroupContents(lowerGroup);
+        const slotWidth = facingPitch(capacity) - 0.05;
+        for (const facing of shelfFacings(count, capacity)) {
+          const item = buildShelfFacing(product.shape, slotWidth, 0.5, SHELF_DECK_DEPTH);
+          item.position.x = facing.x;
+          (facing.board === 'upper' ? upperGroup : lowerGroup).add(item);
+        }
       }
-      for (let i = 0; i < lowerCount; i++) {
-        const item = buildProduct(product.shape);
-        item.position.set(-0.85 + (i % 4) * 0.55, 0, Math.floor(i / 4) * 0.28);
-        lowerGroup.add(item);
+      // Redraw the header and price edges only when the price changed.
+      const price = current.prices[product.id] ?? product.defaultSellPrice;
+      if (price !== board.shownPrice) {
+        board.shownPrice = price;
+        replaceMaterial(board.headers, shelfHeaderMaterial(product, price));
+        replaceMaterial(board.edgeStrips, priceEdgeMaterial(price, capacity));
       }
-      // Redraw the header so a price change shows without rebuilding the shop.
-      const oldMaterial = header.material as THREE.MeshStandardMaterial;
-      const newMaterial = shelfHeaderMaterial(
-        product,
-        current.prices[product.id] ?? product.defaultSellPrice,
-      );
-      if (oldMaterial.map) oldMaterial.map.dispose();
-      oldMaterial.dispose();
-      header.material = newMaterial;
-      const level = stockLevel(count, live?.capacity ?? slot.capacity);
+      const level = stockLevel(count, capacity);
       // Red = empty, amber = low, grey = partial, green = full.
       statusMat.color.setHex(
         level === 'empty'
