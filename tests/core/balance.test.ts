@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyEmptyShelfDrag,
+  applyOutOfStockDeparture,
   applyPatienceDeparture,
   checkoutCustomer,
 } from '../../src/core/checkout.js';
-import { CATALOGUE } from '../../src/core/catalogue.js';
+import { CATALOGUE, unlockedTiers, type Product } from '../../src/core/catalogue.js';
 import {
   FIRST_SPAWN_SECONDS,
   MAX_CUSTOMERS,
@@ -15,7 +16,7 @@ import {
   spawnCustomer,
   tickCustomers,
 } from '../../src/core/customers.js';
-import { tickDay } from '../../src/core/day.js';
+import { isBankrupt, rentDueInDays, tickDay } from '../../src/core/day.js';
 import { placeOrder, pickUpCrate, placeCrateAtShelf } from '../../src/core/inventory.js';
 import {
   DAY_LENGTH_SECONDS,
@@ -49,7 +50,7 @@ describe('spawn tuning', () => {
   });
 
   it('prices rent at a visible daily average', () => {
-    expect(RENT_AMOUNT / RENT_EVERY_DAYS).toBe(25);
+    expect(RENT_AMOUNT / RENT_EVERY_DAYS).toBe(60);
   });
 });
 
@@ -127,13 +128,13 @@ describe('rapid expansion risk', () => {
     state.cash = 300;
     state.reputation = 3; // Tier 2 unlocked (£500 cash is the UI gate; core order is cash-only)
     expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
-    expect(state.cash).toBe(120); // £180 graphics card, below the £125 rent
+    expect(state.cash).toBe(120); // £180 graphics card, below the £300 rent
     // Five quiet days: no sales, rent lands on the rollover into day 6.
     for (let i = 0; i < RENT_EVERY_DAYS * DAY_LENGTH_SECONDS; i += 1) {
       tickDay(state, 1);
     }
     expect(state.day).toBe(6);
-    expect(state.cash).toBe(-5);
+    expect(state.cash).toBe(-180);
     expect(state.bankrupt).toBe(true);
   });
 
@@ -146,6 +147,206 @@ describe('rapid expansion risk', () => {
     expect(events).toContainEqual({ type: 'left', customerId: customer.id, reason: 'patience' });
     const reputationBefore = state.reputation;
     applyPatienceDeparture(state, customer.id);
-    expect(state.reputation).toBeCloseTo(reputationBefore - 0.2, 5);
+    expect(state.reputation).toBeCloseTo(reputationBefore - 0.1, 5);
+  });
+});
+
+type GameStateT = ReturnType<typeof createInitialState>;
+
+interface Strategy {
+  /** Called at the start of every day, before any customer arrives. */
+  readonly onDayStart: (state: GameStateT) => void;
+  /** Called every RESTOCK_VISIT_SECONDS of in-game time. */
+  readonly onRestockVisit: (state: GameStateT) => void;
+}
+
+interface DayRecord {
+  readonly day: number;
+  readonly cash: number;
+  readonly reputation: number;
+  readonly tiers: readonly number[];
+  readonly bankrupt: boolean;
+}
+
+const RESTOCK_VISIT_SECONDS = 60;
+/** Two-second steps: customer routing (#26) dominates the cost, and 2 s is
+ * still finer than spawn spacing, patience and restock cadence. */
+const SIM_STEP_SECONDS = 2;
+
+/**
+ * Spend up to `budget` on `products`, one unit at a time round-robin so
+ * every shelf gets some stock, capped by shelf space; then carry every
+ * crate onto its shelf through the real order and shelving paths.
+ */
+function buyAndShelve(state: GameStateT, products: readonly Product[], budget: number): void {
+  const quantities = new Map<string, number>();
+  let remaining = budget;
+  let bought = true;
+  while (bought) {
+    bought = false;
+    for (const product of products) {
+      const shelf = state.shelves.find((slot) => slot.productId === product.id);
+      const planned = quantities.get(product.id) ?? 0;
+      if (!shelf || shelf.stock + planned >= shelf.capacity) continue;
+      if (product.wholesaleCost > remaining) continue;
+      remaining -= product.wholesaleCost;
+      quantities.set(product.id, planned + 1);
+      bought = true;
+    }
+  }
+  if (quantities.size === 0) return;
+  const order = placeOrder(
+    state,
+    [...quantities].map(([productId, quantity]) => ({ productId, quantity })),
+  );
+  expect(order.ok).toBe(true);
+  for (const crate of [...state.storage]) {
+    expect(pickUpCrate(state, crate.id).ok).toBe(true);
+    const shelf = state.shelves.find((slot) => slot.productId === crate.productId);
+    if (shelf) expect(placeCrateAtShelf(state, shelf.id).ok).toBe(true);
+  }
+}
+
+/**
+ * Play `days` whole days headlessly with the real core functions and a
+ * seeded RNG: spawn on the game's interval, serve every queued customer
+ * at once (a prompt player), apply every reputation rule main.ts applies,
+ * and let `strategy` decide stocking and pricing.
+ */
+function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord[] {
+  const state = createInitialState();
+  const rng = createSeededRandom(seed);
+  const records: DayRecord[] = [];
+  let spawnTimer = 0;
+  let nextSpawnIn = FIRST_SPAWN_SECONDS;
+  let restockTimer = 0;
+  strategy.onDayStart(state);
+  strategy.onRestockVisit(state);
+  while (records.length < days && !state.bankrupt) {
+    spawnTimer += SIM_STEP_SECONDS;
+    if (spawnTimer >= nextSpawnIn) {
+      spawnTimer = 0;
+      nextSpawnIn =
+        SPAWN_INTERVAL_MIN_SECONDS +
+        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
+      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
+    }
+    for (const event of tickCustomers(state, SIM_STEP_SECONDS, rng)) {
+      if (event.type !== 'left') continue;
+      if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
+      if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
+    }
+    while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
+      // Serve the whole queue immediately.
+    }
+    applyEmptyShelfDrag(state, SIM_STEP_SECONDS);
+    let rolledOver = false;
+    for (const event of tickDay(state, SIM_STEP_SECONDS)) {
+      if (event.type !== 'dayComplete') continue;
+      rolledOver = true;
+      records.push({
+        day: event.summary.day,
+        cash: state.cash,
+        reputation: state.reputation,
+        tiers: [...state.unlockedTiers],
+        bankrupt: state.bankrupt,
+      });
+    }
+    restockTimer += SIM_STEP_SECONDS;
+    if (rolledOver && !isBankrupt(state)) {
+      strategy.onDayStart(state);
+      restockTimer = RESTOCK_VISIT_SECONDS;
+    }
+    if (restockTimer >= RESTOCK_VISIT_SECONDS) {
+      restockTimer = 0;
+      strategy.onRestockVisit(state);
+    }
+  }
+  return records;
+}
+
+/**
+ * Keep every Tier-1 shelf topped up at default prices first, then put
+ * any spare cash into the other unlocked tiers, holding back the rent
+ * once it is due within two days.
+ */
+const cautious: Strategy = {
+  onDayStart: () => undefined,
+  onRestockVisit: (state) => {
+    const reserve = rentDueInDays(state) <= 2 ? RENT_AMOUNT : 0;
+    for (const tier of unlockedTiers(state)) {
+      const products = CATALOGUE.filter((product) => product.tier === tier);
+      buyAndShelve(state, products, state.cash - reserve);
+    }
+  },
+};
+
+const AGGRESSIVE_PRICE_MULTIPLIER = 1.6;
+
+/**
+ * Each morning, spend all cash on the highest unlocked tier at 60% above
+ * default prices, and never restock anything else.
+ */
+const aggressive: Strategy = {
+  onDayStart: (state) => {
+    const tier = Math.max(...unlockedTiers(state));
+    const products = CATALOGUE.filter((product) => product.tier === tier);
+    for (const product of products) {
+      state.prices[product.id] = Math.round(product.defaultSellPrice * AGGRESSIVE_PRICE_MULTIPLIER);
+    }
+    buyAndShelve(state, products, state.cash);
+  },
+  onRestockVisit: () => undefined,
+};
+
+/** Few seeds keep the suite fast; each ten-day run costs ~0.2 s. */
+const BALANCE_SEEDS = [1, 2, 3, 4];
+/** Searched in order until one goes bankrupt (the search stops there). */
+const AGGRESSIVE_SEEDS = Array.from({ length: 20 }, (_, index) => index + 1);
+
+describe('ten-day strategies (#27)', () => {
+  it('cautious play stays solvent, reaches Tier 2 by about day 3-5, and earns reputation slowly', () => {
+    for (const seed of BALANCE_SEEDS) {
+      const records = simulateDays(seed, 10, cautious);
+      expect(records, `seed ${String(seed)}`).toHaveLength(10);
+      expect(records.every((record) => !record.bankrupt && record.cash >= 0)).toBe(true);
+      const tier2Day = records.find((record) => record.tiers.includes(2))?.day;
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(3);
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(5);
+      // Reputation recorded at the end of days 1-4, i.e. before day 5 begins.
+      for (const record of records.slice(0, 4)) {
+        expect(record.reputation, `seed ${String(seed)} day ${String(record.day)}`).toBeLessThan(
+          4.5,
+        );
+      }
+    }
+  });
+
+  it('aggressive expansion goes bankrupt within ten days for some seeds', () => {
+    const bankruptSeed = AGGRESSIVE_SEEDS.find((seed) =>
+      simulateDays(seed, 10, aggressive).some((record) => record.bankrupt),
+    );
+    expect(bankruptSeed).toBeDefined();
+  });
+
+  it('the same high prices with cautious stocking and a rent reserve stay solvent', () => {
+    // Control for the test above: the risk comes from spending everything
+    // on stock before rent, not from the prices alone.
+    const pricedCautious: Strategy = {
+      onDayStart: (state) => {
+        for (const product of CATALOGUE) {
+          state.prices[product.id] = Math.round(
+            product.defaultSellPrice * AGGRESSIVE_PRICE_MULTIPLIER,
+          );
+        }
+      },
+      onRestockVisit: cautious.onRestockVisit,
+    };
+    for (const seed of BALANCE_SEEDS) {
+      expect(
+        simulateDays(seed, 10, pricedCautious).some((record) => record.bankrupt),
+        `seed ${String(seed)}`,
+      ).toBe(false);
+    }
   });
 });

@@ -33,7 +33,7 @@ describe('tickDay rollover', () => {
   it('starts at day 1 with zero elapsed time and the starting reputation', () => {
     const state = createInitialState();
     expect(state.dayTimeSeconds).toBe(0);
-    expect(state.dayStartReputation).toBe(3);
+    expect(state.dayStartReputation).toBe(2);
     expect(state.bankrupt).toBe(false);
   });
 
@@ -68,9 +68,9 @@ describe('tickDay rollover', () => {
       empty: state.shelves.length - 1,
       total: state.shelves.length,
     });
-    expect(summary.reputationStart).toBe(3);
+    expect(summary.reputationStart).toBe(2);
     expect(summary.reputationEnd).toBe(3.4);
-    expect(summary.reputationChange).toBeCloseTo(0.4, 5);
+    expect(summary.reputationChange).toBeCloseTo(1.4, 5);
     expect(summary.rentCharged).toBe(0);
     expect(summary.bankrupt).toBe(false);
 
@@ -178,6 +178,9 @@ describe('tier unlocks', () => {
     const state = createInitialState();
     expect(unlockedTiers(state)).toEqual([1]);
     state.cash = 500;
+    // The starting reputation (2) is below Tier 2's 2.5 (#27): it must be earned.
+    expect(unlockedTiers(state)).toEqual([1]);
+    state.reputation = 2.5;
     expect(unlockedTiers(state)).toEqual([1, 2]);
     state.cash = 1500;
     state.reputation = 3.5;
@@ -238,6 +241,7 @@ describe('spawnCustomer tier gating', () => {
 describe('tier unlocks are latched (#25)', () => {
   it('keeps Tier 2 orderable and in demand after buying a GPU drops cash below £500', () => {
     const state = createInitialState();
+    state.reputation = 3;
     state.cash = 520;
     tickDay(state, 0.1);
     expect(isTierUnlocked(state, 2)).toBe(true);
@@ -256,6 +260,7 @@ describe('tier unlocks are latched (#25)', () => {
 
   it('latches an unlock reached through placing an order in the same frame', () => {
     const state = createInitialState();
+    state.reputation = 3;
     state.cash = 520;
     expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
     expect(isTierUnlocked(state, 2)).toBe(true);
@@ -263,6 +268,7 @@ describe('tier unlocks are latched (#25)', () => {
 
   it('latches an unlock reached at checkout', () => {
     const state = createInitialState();
+    state.reputation = 3;
     state.cash = 480;
     state.customers.push({
       id: 'customer-1',

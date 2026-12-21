@@ -17,11 +17,16 @@ import {
   spawnCustomer,
   tickCustomers,
 } from './core/customers.js';
+import { PLAYER_START, resolvePlayerPosition } from './core/layout.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
-import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
+import {
+  applyEmptyShelfDrag,
+  applyOutOfStockDeparture,
+  applyPatienceDeparture,
+} from './core/checkout.js';
 import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
 import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
@@ -101,8 +106,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(0, 1.6, 2.5);
-let yaw = Math.PI; // face -z, into the shop floor
+camera.position.set(PLAYER_START.x, 1.6, PLAYER_START.z);
+let yaw = PLAYER_START.yaw; // face -z, up the central aisle into the shop floor
 let pitch = 0;
 
 const built = buildShop(state);
@@ -162,8 +167,11 @@ function refreshAll(): void {
   renderHud();
 }
 
+/** Last rendered HUD/queue content: skip DOM rebuilds when unchanged (#30). */
+let lastHudKey = '';
+let lastQueueKey = '';
+
 function renderHud(): void {
-  hudEl.textContent = '';
   const rentText =
     rentDueInDays(state) === 1 ? 'Due tomorrow' : `Due Day ${String(nextRentDay(state))}`;
   const entries: [string, string][] = [
@@ -179,6 +187,10 @@ function renderHud(): void {
       `${productById(carried.productId).name} x${String(carried.quantity)}`,
     ]);
   }
+  const key = JSON.stringify(entries);
+  if (key === lastHudKey) return;
+  lastHudKey = key;
+  hudEl.textContent = '';
   for (const [label, value] of entries) {
     const item = document.createElement('div');
     const name = document.createElement('span');
@@ -431,21 +443,26 @@ const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
 function renderQueue(): void {
-  const queued = queuedCustomers(state);
+  const rows = queuedCustomers(state).map((customer, index) => ({
+    low: customer.patience < 10,
+    text: `${String(index + 1)}. ${customer.id} — ${String(Math.ceil(customer.patience))}s`,
+  }));
+  const key = JSON.stringify(rows);
+  if (key === lastQueueKey) return;
+  lastQueueKey = key;
   queueNode.textContent = '';
-  queueNode.classList.toggle('hidden', queued.length === 0);
-  if (queued.length === 0) return;
+  queueNode.classList.toggle('hidden', rows.length === 0);
+  if (rows.length === 0) return;
   const heading = document.createElement('div');
   heading.className = 'queue-heading';
   heading.textContent = 'Till queue';
   queueNode.append(heading);
-  queued.forEach((customer, index) => {
+  for (const { low, text } of rows) {
     const row = document.createElement('div');
-    if (customer.patience < 10) row.className = 'queue-low';
-    const seconds = Math.ceil(customer.patience);
-    row.textContent = `${String(index + 1)}. ${customer.id} — ${String(seconds)}s`;
+    if (low) row.className = 'queue-low';
+    row.textContent = text;
     queueNode.append(row);
-  });
+  }
 }
 
 const clock = new THREE.Clock();
@@ -484,9 +501,9 @@ function simulate(delta: number): void {
   }
   const customerEvents = tickCustomers(state, delta, Math.random);
   for (const event of customerEvents) {
-    if (event.type === 'left' && event.reason === 'patience') {
-      applyPatienceDeparture(state, event.customerId);
-    }
+    if (event.type !== 'left') continue;
+    if (event.reason === 'patience') applyPatienceDeparture(state, event.customerId);
+    if (event.reason === 'out-of-stock') applyOutOfStockDeparture(state, event.customerId);
   }
   if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
   applyEmptyShelfDrag(state, delta);
@@ -520,27 +537,9 @@ function tick(): void {
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * delta);
     camera.position.add(move);
-    camera.position.x = Math.max(-9.6, Math.min(9.6, camera.position.x));
-    camera.position.z = Math.max(-6.6, Math.min(6.6, camera.position.z));
-    for (const box of built.colliders) {
-      const inside =
-        camera.position.x > box.minX - 0.35 &&
-        camera.position.x < box.maxX + 0.35 &&
-        camera.position.z > box.minZ - 0.35 &&
-        camera.position.z < box.maxZ + 0.35;
-      if (!inside) continue;
-      const push = Math.min(
-        camera.position.x - (box.minX - 0.35),
-        box.maxX + 0.35 - camera.position.x,
-        camera.position.z - (box.minZ - 0.35),
-        box.maxZ + 0.35 - camera.position.z,
-      );
-      // Push out along the smallest penetration.
-      if (push === camera.position.x - (box.minX - 0.35)) camera.position.x = box.minX - 0.35;
-      else if (push === box.maxX + 0.35 - camera.position.x) camera.position.x = box.maxX + 0.35;
-      else if (push === camera.position.z - (box.minZ - 0.35)) camera.position.z = box.minZ - 0.35;
-      else camera.position.z = box.maxZ + 0.35;
-    }
+    const resolved = resolvePlayerPosition({ x: camera.position.x, z: camera.position.z });
+    camera.position.x = resolved.x;
+    camera.position.z = resolved.z;
   }
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
   const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;
@@ -601,7 +600,7 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
     teleport(x: number, z: number): void {
       keys.clear();
       camera.position.set(x, 1.6, z);
-      yaw = Math.PI;
+      yaw = PLAYER_START.yaw;
       pitch = 0;
     },
     get pointerLocked(): boolean {

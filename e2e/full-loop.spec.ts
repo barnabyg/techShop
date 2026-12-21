@@ -101,7 +101,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await page.waitForTimeout(1_500);
   let paused = await snapshot(page);
   expect(paused.dayTimeSeconds).toBe(0);
-  expect(paused.reputation).toBe(3);
+  expect(paused.reputation).toBe(2);
 
   // Capture the pointer lock by clicking the shop.
   await page.mouse.click(640, 360);
@@ -155,13 +155,15 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   expect(state.storage).toHaveLength(0);
   expect(state.carriedCrateId).toBeNull();
 
-  // Fixture only: top every shelf up so the next customer's pick always
-  // succeeds and the test does not wait on price/stock dice rolls. The
+  // Fixture only: top every shelf up and max reputation (which scales pick
+  // chance, #27) so the next customer's pick always succeeds and the test
+  // does not wait on price/stock/reputation dice rolls. The
   // order/carry/restock path above was exercised for real.
   await page.evaluate(() => {
     const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     for (const slot of handle.state.shelves) slot.stock = 8;
+    handle.state.reputation = 5;
   });
 
   // 3. Let a customer browse, pick and join the till queue, then serve them.
