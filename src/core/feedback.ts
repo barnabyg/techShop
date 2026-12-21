@@ -23,6 +23,8 @@ export function departureMessage(event: LeftEvent): string {
       return `A customer left — too few ${productName(event.productId)} on the shelf`;
     case 'price':
       return `A customer left — ${productName(event.productId)} too expensive`;
+    case 'reputation':
+      return "A customer left — not sold on the shop's reputation";
     case 'patience':
       return 'A customer left the queue — waited too long';
   }

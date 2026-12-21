@@ -8,6 +8,11 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
+/** Balance tuning (#27): pick chance scales from this fraction at
+ * reputation 0 up to 1 at reputation 5, so a shop whose reputation
+ * collapses (neglected shelves, walk-outs) also loses sales and can miss
+ * rent, instead of reputation only gating tiers. */
+export const REPUTATION_PICK_FLOOR = 0.25;
 /**
  * Customers arrive and leave through the shopfront door in the north wall
  * (#26): they spawn on the street just outside it and step through to
@@ -45,8 +50,8 @@ export interface Waypoint {
 export const IMPULSE_PICK_CHANCE = 0.3;
 
 /** Why a pick attempt failed, or `pick` when it succeeded. */
-export type PickOutcome = 'pick' | 'out-of-stock' | 'price' | 'low-stock';
-export type DepartureReason = 'out-of-stock' | 'price' | 'low-stock' | 'patience';
+export type PickOutcome = 'pick' | 'out-of-stock' | 'price' | 'low-stock' | 'reputation';
+export type DepartureReason = Exclude<PickOutcome, 'pick'> | 'patience';
 
 export interface Customer {
   readonly id: string;
@@ -121,17 +126,21 @@ export function priceDemandFactor(state: GameState, productId: string): number {
 }
 
 /**
- * One pick roll, classified. A failed roll that would have succeeded on a
- * full shelf is blamed on low stock; one that would fail even when full
- * is blamed on price (#28). Uses exactly one rng draw when in stock.
+ * One pick roll, classified (#28). A failed roll that would have succeeded
+ * on a full shelf is blamed on low stock; otherwise on price when priced
+ * above default, else on the shop's reputation (#27). Uses exactly one rng draw when in stock.
  */
 export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource): PickOutcome {
   if (slot.stock <= 0) return 'out-of-stock';
   const priceFactor = priceDemandFactor(state, slot.productId);
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
+  const reputationFactor =
+    REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
   const roll = rng();
-  if (roll < priceFactor * stockFactor) return 'pick';
-  return roll < priceFactor ? 'low-stock' : 'price';
+  if (roll < priceFactor * stockFactor * reputationFactor) return 'pick';
+  // Blame the first factor whose fix would have turned this roll into a pick.
+  if (roll < priceFactor * reputationFactor) return 'low-stock';
+  return priceFactor < 1 ? 'price' : 'reputation';
 }
 
 export function spawnCustomer(

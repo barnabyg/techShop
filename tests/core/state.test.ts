@@ -9,11 +9,11 @@ import {
 } from '../../src/core/state.js';
 
 describe('createInitialState', () => {
-  it('starts with £250, Day 1 and neutral reputation', () => {
+  it('starts with £250, Day 1 and a reputation below the Tier 2 threshold (#27)', () => {
     const state = createInitialState();
     expect(state.cash).toBe(250);
     expect(state.day).toBe(1);
-    expect(state.reputation).toBe(3);
+    expect(state.reputation).toBe(2);
   });
 
   it('starts with empty shelves and no storage crates', () => {

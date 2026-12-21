@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ProductShape } from '../core/catalogue.js';
 import { createScreenUiMaterial } from './screenUi.js';
+import { retainShared } from './textures.js';
 
 const MAT = new THREE.MeshStandardMaterial({ color: 0x2f6f4f, roughness: 0.5, metalness: 0.1 });
 const MAT_DARK = new THREE.MeshStandardMaterial({
@@ -29,8 +30,70 @@ function box(w: number, h: number, d: number, mat: THREE.Material): THREE.Mesh {
   return mesh;
 }
 
-/** Small recognisable procedural product, ~0.25 m wide, sitting on a shelf board. */
+interface ProductTemplate {
+  readonly group: THREE.Group;
+  /** Bounding-box width (x) and depth (z) of the unscaled model, in metres. */
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  /** Bounding-box centre z, so facings can align models by their front. */
+  readonly centreZ: number;
+}
+
+/*
+ * One template per shape (#29). Shelves show up to 16 units per bay and
+ * are rebuilt on every pick, so each unit is a clone that shares the
+ * template's geometry, materials and screen textures; retainShared keeps
+ * disposeGroupContents from releasing them.
+ */
+const templates = new Map<ProductShape, ProductTemplate>();
+
+function template(shape: ProductShape): ProductTemplate {
+  const cached = templates.get(shape);
+  if (cached) return cached;
+  const group = buildProductModel(shape);
+  retainShared(group);
+  const bounds = new THREE.Box3().setFromObject(group);
+  const size = bounds.getSize(new THREE.Vector3());
+  const centre = bounds.getCenter(new THREE.Vector3());
+  const built = { group, width: size.x, height: size.y, depth: size.z, centreZ: centre.z };
+  templates.set(shape, built);
+  return built;
+}
+
+/** Small recognisable procedural product sitting at local y = 0. */
 export function buildProduct(shape: ProductShape): THREE.Group {
+  return template(shape).group.clone();
+}
+
+/**
+ * One shelf facing: the product enlarged (up to 1.6×) to fill a slot
+ * `maxWidth` wide and `maxHeight` tall, with a duplicate behind it when two
+ * fit in `boardDepth`, so a full board reads as full (#29). The facing's
+ * front edge sits at local z = boardDepth / 2.
+ */
+export function buildShelfFacing(
+  shape: ProductShape,
+  maxWidth: number,
+  maxHeight: number,
+  boardDepth: number,
+): THREE.Group {
+  const { width, height, depth } = template(shape);
+  const fitted = Math.min(1.6, maxWidth / width, maxHeight / height);
+  const rows = depth * fitted <= boardDepth / 2 ? 2 : 1;
+  const scale = Math.min(fitted, boardDepth / rows / depth);
+  const rowDepth = depth * scale;
+  const facing = new THREE.Group();
+  for (let row = 0; row < rows; row++) {
+    const item = buildProduct(shape);
+    item.scale.setScalar(scale);
+    item.position.z = boardDepth / 2 - rowDepth * (row + 0.5) - template(shape).centreZ * scale;
+    facing.add(item);
+  }
+  return facing;
+}
+
+function buildProductModel(shape: ProductShape): THREE.Group {
   const group = new THREE.Group();
   switch (shape) {
     case 'mouse': {

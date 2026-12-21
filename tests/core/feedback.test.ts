@@ -42,6 +42,12 @@ describe('departureMessage', () => {
     ).toBe('A customer left — Wireless Mouse too expensive');
   });
 
+  it('blames reputation when neither price nor stock was the cause', () => {
+    expect(
+      departureMessage({ type: 'left', customerId: 'c', reason: 'reputation', productId: 'mouse' }),
+    ).toBe("A customer left — not sold on the shop's reputation");
+  });
+
   it('reports patience walk-outs from the queue', () => {
     expect(departureMessage({ type: 'left', customerId: 'c', reason: 'patience' })).toBe(
       'A customer left the queue — waited too long',
