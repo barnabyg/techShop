@@ -7,7 +7,8 @@ import {
   frontCustomer,
 } from '../../src/core/checkout.js';
 import type { Customer } from '../../src/core/customers.js';
-import { createInitialState } from '../../src/core/state.js';
+import { productById } from '../../src/core/catalogue.js';
+import { DAY_LENGTH_SECONDS, createInitialState } from '../../src/core/state.js';
 
 function queuedCustomer(overrides: Partial<Customer> = {}): Customer {
   return {
@@ -136,6 +137,24 @@ describe('applyEmptyShelfDrag', () => {
     for (const slot of state.shelves) slot.stock = 1;
     expect(applyEmptyShelfDrag(state, 100)).toBe(0);
     expect(state.reputation).toBe(3);
+  });
+
+  it('ignores empty shelves of locked tiers: a fresh game with Tier 1 full loses nothing over a day (#25)', () => {
+    const state = createInitialState();
+    for (const slot of state.shelves) {
+      if (productById(slot.productId).tier === 1) slot.stock = 1;
+    }
+    expect(applyEmptyShelfDrag(state, DAY_LENGTH_SECONDS)).toBe(0);
+    expect(state.reputation).toBe(3);
+  });
+
+  it('decays once an empty shelf belongs to an unlocked tier', () => {
+    const state = createInitialState();
+    for (const slot of state.shelves) {
+      if (productById(slot.productId).tier === 1) slot.stock = 1;
+    }
+    state.unlockedTiers = [1, 2];
+    expect(applyEmptyShelfDrag(state, 100)).toBeCloseTo(-0.2);
   });
 
   it('ignores non-positive dt', () => {
