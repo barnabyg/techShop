@@ -1,5 +1,5 @@
 import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
-import { customerRoute, SHOPFRONT_DOOR_X, type Point } from './layout.js';
+import { customerCanWalkStraight, customerRoute, SHOPFRONT_DOOR_X, type Point } from './layout.js';
 import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -260,7 +260,7 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
       continue;
     }
     // Walk around shelves, counters and walls via the aisle waypoints.
-    if (!walkRoute(customer, customerRoute(customer.position, target), customer.speed * dt)) {
+    if (!walkRoute(customer, routeFor(customer, target), customer.speed * dt)) {
       continue;
     }
     if (customer.phase === 'entering' || customer.phase === 'browsing') {
@@ -296,23 +296,45 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
   return events;
 }
 
+/** The rest of each customer's current route, keyed by the target it leads to. */
+const ROUTES = new WeakMap<Customer, { readonly target: Point; readonly points: Point[] }>();
+
+/**
+ * The remaining route to `target`, planned once per target instead of
+ * every frame (planning costs hundreds of segment clips plus a Dijkstra).
+ * Replanned when the target changes, or when the next point is no longer
+ * in straight view (the customer was moved, e.g. by a test fixture).
+ */
+function routeFor(customer: Customer, target: Point): Point[] {
+  const cached = ROUTES.get(customer);
+  if (cached?.target.x === target.x && cached.target.z === target.z) {
+    const next = cached.points[0];
+    const stillValid = next
+      ? customerCanWalkStraight(customer.position, next)
+      : customer.position.x === target.x && customer.position.z === target.z;
+    if (stillValid) return cached.points;
+  }
+  const points = customerRoute(customer.position, target);
+  ROUTES.set(customer, { target: { x: target.x, z: target.z }, points });
+  return points;
+}
+
 /** Customers snap onto their final target once this close to it. */
 const ARRIVAL_RADIUS = 0.3;
 
 /**
  * Walk up to `step` metres along `route` (ending at the target), carrying
  * what is left of the step past each corner so turns cost no time.
- * Returns true once the customer stands on the target.
+ * Reached points are removed from `route`. Returns true once the customer
+ * stands on the target.
  */
-function walkRoute(customer: Customer, route: readonly Point[], step: number): boolean {
+function walkRoute(customer: Customer, route: Point[], step: number): boolean {
   let remaining = step;
-  for (let i = 0; i < route.length; i++) {
-    const point = route[i];
-    if (!point) break;
+  for (let point = route[0]; point; point = route[0]) {
     const dx = point.x - customer.position.x;
     const dz = point.z - customer.position.z;
     const distance = Math.hypot(dx, dz);
-    const isTarget = i === route.length - 1;
+    const isTarget = route.length === 1;
     if (distance > 0) customer.facing = Math.atan2(dx, dz);
     if (distance > remaining && !(isTarget && distance <= ARRIVAL_RADIUS)) {
       customer.position = {
@@ -323,6 +345,7 @@ function walkRoute(customer: Customer, route: readonly Point[], step: number): b
     }
     customer.position = { x: point.x, z: point.z };
     remaining -= distance;
+    route.shift();
   }
   return true;
 }
