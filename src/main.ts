@@ -189,7 +189,16 @@ function syncCarriedVisual(): void {
   carriedGroup.visible = true;
 }
 
+/**
+ * While the simulation is paused nothing in the scene moves, so frames are
+ * only redrawn when something marks the scene dirty. Software-rendered CI
+ * runners spend seconds per frame on the full shop; skipping identical
+ * frames behind menus keeps the page responsive there (and saves battery).
+ */
+let sceneDirty = true;
+
 function refreshAll(): void {
+  sceneDirty = true;
   built.refreshShelves(state);
   built.refreshStorage(state);
   syncCarriedVisual();
@@ -471,6 +480,7 @@ document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement !== gameCanvas) return;
   yaw -= event.movementX * 0.0022;
   pitch = Math.max(-1.4, Math.min(1.4, pitch - event.movementY * 0.0022));
+  sceneDirty = true;
 });
 document.addEventListener('pointerlockchange', () => {
   captureNode.classList.toggle('hidden', document.pointerLockElement === gameCanvas);
@@ -489,6 +499,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  sceneDirty = true;
 });
 
 const customerRenderer = new CustomerRenderer(scene);
@@ -582,7 +593,8 @@ function tick(): void {
   requestAnimationFrame(tick);
   // Always read the clock so resuming after a pause does not jump ahead.
   const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
-  if (!simulationPaused()) simulate(delta);
+  const paused = simulationPaused();
+  if (!paused) simulate(delta);
   if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   renderQueue();
   customerRenderer.update(state);
@@ -601,6 +613,7 @@ function tick(): void {
     const resolved = resolvePlayerPosition({ x: camera.position.x, z: camera.position.z });
     camera.position.x = resolved.x;
     camera.position.z = resolved.z;
+    sceneDirty = true;
     // One footstep per stride actually walked (not while pushing a wall).
     strideDistance += Math.hypot(resolved.x - before.x, resolved.z - before.z);
     if (strideDistance >= STRIDE_METRES) {
@@ -618,6 +631,8 @@ function tick(): void {
       : '';
   promptNode.classList.toggle('hidden', promptNode.textContent === '');
   renderHud();
+  if (paused && !sceneDirty) return;
+  sceneDirty = false;
   renderer.render(scene, camera);
 }
 
@@ -694,6 +709,7 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
       camera.position.set(x, 1.6, z);
       yaw = PLAYER_START.yaw;
       pitch = 0;
+      sceneDirty = true;
     },
     get pointerLocked(): boolean {
       return document.pointerLockElement === gameCanvas;
