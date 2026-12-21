@@ -196,7 +196,7 @@ describe('saveGame / loadGame', () => {
     const loaded = loadGame(new FakeStorage());
     expect(loaded.cash).toBe(250);
     expect(loaded.day).toBe(1);
-    expect(loaded.reputation).toBe(2);
+    expect(loaded.reputation).toBe(3);
     expect(loaded.shelves.every((slot) => slot.stock === 0)).toBe(true);
   });
 

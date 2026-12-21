@@ -77,10 +77,14 @@ describe('pickOutcome', () => {
     if (!slot) throw new Error('expected shelf');
     state.reputation = 5;
     expect(pickOutcome(state, slot, () => 0.6)).toBe('pick');
+    state.reputation = 3;
+    // A neutral starting shop converts 80% of otherwise-willing buyers.
+    expect(pickOutcome(state, slot, () => 0.79)).toBe('pick');
+    expect(pickOutcome(state, slot, () => 0.81)).not.toBe('pick');
     state.reputation = 0;
-    // At reputation 0 only a quarter of customers who would buy still do.
-    expect(pickOutcome(state, slot, () => 0.24)).toBe('pick');
-    expect(pickOutcome(state, slot, () => 0.26)).not.toBe('pick');
+    // At reputation 0 only half of customers who would buy still do.
+    expect(pickOutcome(state, slot, () => 0.49)).toBe('pick');
+    expect(pickOutcome(state, slot, () => 0.51)).not.toBe('pick');
   });
 
   it('never picks when out of stock', () => {
@@ -418,7 +422,7 @@ describe('departure reasons (#28)', () => {
   });
 
   it('reports reputation when a full, fairly priced shelf still fails', () => {
-    // Reputation 1: factor 0.25 + 0.75 * 0.2 = 0.4.
+    // Reputation 1: factor 0.5 + 0.5 * 0.2 = 0.6.
     expect(departWith(8, 1, 0.9, 1)).toContainEqual(
       expect.objectContaining({ type: 'left', reason: 'reputation', productId: 'cable' }),
     );

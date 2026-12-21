@@ -14,11 +14,12 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
-/** Balance tuning (#27): pick chance scales from this fraction at
- * reputation 0 up to 1 at reputation 5, so a shop whose reputation
- * collapses (neglected shelves, walk-outs) also loses sales and can miss
- * rent, instead of reputation only gating tiers. */
-export const REPUTATION_PICK_FLOOR = 0.25;
+/** Balance tuning (#27, softened in #24): pick chance scales from this
+ * fraction at reputation 0 up to 1 at reputation 5, so a shop whose
+ * reputation collapses (neglected shelves, walk-outs) also loses sales,
+ * instead of reputation only gating tiers. A neutral starting shop (3)
+ * converts 80% of otherwise-willing buyers. */
+export const REPUTATION_PICK_FLOOR = 0.5;
 /**
  * Customers arrive and leave through the shopfront door in the north wall
  * (#26): they spawn on the street just outside it and step through to

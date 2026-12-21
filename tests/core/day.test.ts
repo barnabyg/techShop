@@ -40,7 +40,7 @@ describe('tickDay rollover', () => {
   it('starts at day 1 with zero elapsed time and the starting reputation', () => {
     const state = createInitialState();
     expect(state.dayTimeSeconds).toBe(0);
-    expect(state.dayStartReputation).toBe(2);
+    expect(state.dayStartReputation).toBe(3);
     expect(state.bankrupt).toBe(false);
   });
 
@@ -75,9 +75,9 @@ describe('tickDay rollover', () => {
       empty: state.shelves.length - 1,
       total: state.shelves.length,
     });
-    expect(summary.reputationStart).toBe(2);
+    expect(summary.reputationStart).toBe(3);
     expect(summary.reputationEnd).toBe(3.4);
-    expect(summary.reputationChange).toBeCloseTo(1.4, 5);
+    expect(summary.reputationChange).toBeCloseTo(0.4, 5);
     expect(summary.rentCharged).toBe(0);
     expect(summary.bankrupt).toBe(false);
 

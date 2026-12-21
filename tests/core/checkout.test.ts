@@ -63,7 +63,7 @@ describe('checkoutCustomer', () => {
     state.customers.push(queuedCustomer({ patience: 40, maxPatience: 40 }));
     const result = checkoutCustomer(state);
     expect(result.ok).toBe(true);
-    expect(state.reputation).toBeCloseTo(2.01);
+    expect(state.reputation).toBeCloseTo(3.006, 9);
   });
 
   it('gives the smaller reputation gain when patience is running low', () => {
@@ -71,7 +71,7 @@ describe('checkoutCustomer', () => {
     state.customers.push(queuedCustomer({ patience: 5, maxPatience: 40 }));
     const result = checkoutCustomer(state);
     expect(result.ok).toBe(true);
-    expect(state.reputation).toBeCloseTo(2.005);
+    expect(state.reputation).toBeCloseTo(3.003, 9);
   });
 
   it('rejects checkout with an empty queue', () => {
@@ -106,7 +106,7 @@ describe('applyPatienceDeparture', () => {
     const state = createInitialState();
     state.customers.push(queuedCustomer({ phase: 'leaving', patience: 0 }));
     expect(applyPatienceDeparture(state, 'customer-1')).toBe(-0.1);
-    expect(state.reputation).toBeCloseTo(1.9);
+    expect(state.reputation).toBeCloseTo(2.9);
   });
 
   it('does nothing for an unknown or still-queued customer', () => {
@@ -114,7 +114,7 @@ describe('applyPatienceDeparture', () => {
     state.customers.push(queuedCustomer({ phase: 'queued' }));
     expect(applyPatienceDeparture(state, 'customer-1')).toBe(0);
     expect(applyPatienceDeparture(state, 'nope')).toBe(0);
-    expect(state.reputation).toBe(2);
+    expect(state.reputation).toBe(3);
   });
 
   it('never lets reputation fall below zero', () => {
@@ -127,7 +127,7 @@ describe('applyPatienceDeparture', () => {
 });
 
 describe('applyOutOfStockPenalty (#27)', () => {
-  it('costs five prompt checkouts of reputation, clamped at zero', () => {
+  it('costs a fixed slice of reputation, clamped at zero', () => {
     const state = createInitialState();
     state.reputation = 3;
     expect(applyOutOfStockPenalty(state)).toBe(-0.05);
@@ -142,14 +142,14 @@ describe('applyEmptyShelfDrag', () => {
   it('decays reputation while any shelf is empty', () => {
     const state = createInitialState();
     expect(applyEmptyShelfDrag(state, 100)).toBeCloseTo(-0.05);
-    expect(state.reputation).toBeCloseTo(1.95);
+    expect(state.reputation).toBeCloseTo(2.95);
   });
 
   it('does not decay when every shelf is stocked', () => {
     const state = createInitialState();
     for (const slot of state.shelves) slot.stock = 1;
     expect(applyEmptyShelfDrag(state, 100)).toBe(0);
-    expect(state.reputation).toBe(2);
+    expect(state.reputation).toBe(3);
   });
 
   it('ignores empty shelves of locked tiers: a fresh game with Tier 1 full loses nothing over a day (#25)', () => {
@@ -158,7 +158,7 @@ describe('applyEmptyShelfDrag', () => {
       if (productById(slot.productId).tier === 1) slot.stock = 1;
     }
     expect(applyEmptyShelfDrag(state, DAY_LENGTH_SECONDS)).toBe(0);
-    expect(state.reputation).toBe(2);
+    expect(state.reputation).toBe(3);
   });
 
   it('decays once an empty shelf belongs to an unlocked tier', () => {

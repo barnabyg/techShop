@@ -101,7 +101,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await page.waitForTimeout(1_500);
   let paused = await snapshot(page);
   expect(paused.dayTimeSeconds).toBe(0);
-  expect(paused.reputation).toBe(2);
+  expect(paused.reputation).toBe(3);
 
   // Capture the pointer lock by clicking the shop.
   await page.mouse.click(640, 360);

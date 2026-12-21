@@ -117,7 +117,7 @@ describe('rapid expansion risk', () => {
   it('spending into an expensive order leaves rent unpaid and bankrupt', () => {
     const state = createInitialState();
     state.cash = 300;
-    state.reputation = 3; // Tier 2 unlocked (£500 cash is the UI gate; core order is cash-only)
+    // placeOrder only checks cash; tier gating is the ordering screen's job.
     expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
     expect(state.cash).toBe(120); // £180 graphics card, below the £300 rent
     // Five quiet days: no sales, rent lands on the rollover into day 6.
@@ -155,6 +155,8 @@ interface DayRecord {
   readonly day: number;
   readonly cash: number;
   readonly reputation: number;
+  /** Highest reputation reached at any step of the day. */
+  readonly peakReputation: number;
   readonly tiers: readonly number[];
   readonly bankrupt: boolean;
 }
@@ -210,6 +212,7 @@ function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord
   const clock = createSpawnClock();
   const records: DayRecord[] = [];
   let restockTimer = 0;
+  let peakReputation = state.reputation;
   strategy.onDayStart(state);
   strategy.onRestockVisit(state);
   while (records.length < days && !state.bankrupt) {
@@ -221,13 +224,16 @@ function simulateDays(seed: number, days: number, strategy: Strategy): DayRecord
         day: event.summary.day,
         cash: state.cash,
         reputation: state.reputation,
+        peakReputation: Math.max(peakReputation, state.reputation),
         tiers: [...state.unlockedTiers],
         bankrupt: state.bankrupt,
       });
     }
+    if (rolledOver) peakReputation = state.reputation;
     while (queuedCustomers(state).length > 0 && checkoutCustomer(state).ok) {
       // Serve the whole queue immediately.
     }
+    peakReputation = Math.max(peakReputation, state.reputation);
     restockTimer += SIM_STEP_SECONDS;
     if (rolledOver && !isBankrupt(state)) {
       strategy.onDayStart(state);
@@ -257,10 +263,10 @@ const cautious: Strategy = {
   },
 };
 
-const AGGRESSIVE_PRICE_MULTIPLIER = 1.6;
+const AGGRESSIVE_PRICE_MULTIPLIER = 1.65;
 
 /**
- * Each morning, spend all cash on the highest unlocked tier at 60% above
+ * Each morning, spend all cash on the highest unlocked tier at 65% above
  * default prices, and never restock anything else.
  */
 const aggressive: Strategy = {
@@ -275,34 +281,42 @@ const aggressive: Strategy = {
   onRestockVisit: () => undefined,
 };
 
-/** Few seeds keep the suite fast; each ten-day run costs ~0.2 s. */
-const BALANCE_SEEDS = [1, 2, 3, 4];
-/** Searched in order until one goes bankrupt (the search stops there). */
+/** Few seeds keep the suite fast; each ten-day run costs ~0.05 s. */
+const BALANCE_SEEDS = [1, 2, 3, 4, 5, 6];
+/** A fixed seed set: the assertion is a bankruptcy rate, not one lucky
+ * seed. At this tuning 4 of these 20 go bankrupt; requiring 3 leaves
+ * headroom for small retunes without hiding a lost risk. */
 const AGGRESSIVE_SEEDS = Array.from({ length: 20 }, (_, index) => index + 1);
+const MIN_AGGRESSIVE_BANKRUPTCIES = 3;
 
 describe('ten-day strategies (#27)', () => {
-  it('cautious play stays solvent, reaches Tier 2 by about day 3-5, and earns reputation slowly', () => {
+  it('cautious play stays solvent, reaches Tier 2 within days and earns reputation slowly', () => {
     for (const seed of BALANCE_SEEDS) {
       const records = simulateDays(seed, 10, cautious);
       expect(records, `seed ${String(seed)}`).toHaveLength(10);
       expect(records.every((record) => !record.bankrupt && record.cash >= 0)).toBe(true);
+      // The neutral start (3) already meets Tier 2's 2.5: cash gates it.
       const tier2Day = records.find((record) => record.tiers.includes(2))?.day;
-      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(3);
-      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(5);
-      // Reputation recorded at the end of days 1-4, i.e. before day 5 begins.
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(2);
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(4);
+      // Tier 3 (3.5) takes days of good service, Tier 4 (4.5) about a week.
+      const tier3Day = records.find((record) => record.tiers.includes(3))?.day;
+      expect(tier3Day, `seed ${String(seed)} Tier-3 day`).toBeGreaterThanOrEqual(3);
+      // Peak reputation at any moment of days 1-4, i.e. before day 5 begins.
       for (const record of records.slice(0, 4)) {
-        expect(record.reputation, `seed ${String(seed)} day ${String(record.day)}`).toBeLessThan(
-          4.5,
-        );
+        expect(
+          record.peakReputation,
+          `seed ${String(seed)} day ${String(record.day)}`,
+        ).toBeLessThan(4.5);
       }
     }
   });
 
   it('aggressive expansion goes bankrupt within ten days for some seeds', () => {
-    const bankruptSeed = AGGRESSIVE_SEEDS.find((seed) =>
+    const bankrupt = AGGRESSIVE_SEEDS.filter((seed) =>
       simulateDays(seed, 10, aggressive).some((record) => record.bankrupt),
     );
-    expect(bankruptSeed).toBeDefined();
+    expect(bankrupt.length).toBeGreaterThanOrEqual(MIN_AGGRESSIVE_BANKRUPTCIES);
   });
 
   it('the same high prices with cautious stocking and a rent reserve stay solvent', () => {

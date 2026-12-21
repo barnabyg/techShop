@@ -4,10 +4,11 @@ import type { Point } from './layout.js';
 
 export const STARTING_CASH = 250;
 export const STARTING_DAY = 1;
-/** Balance tuning (#27): starts below Tier 2's 2.5 (was 3) so reputation
- * gates progression from day one; prompt service earns Tier 2 around
- * day 3 and Tier 4's 4.5 not before day 5 (see tests/core/balance.test.ts). */
-export const STARTING_REPUTATION = 2;
+/** Neutral start (#1), which already meets Tier 2's 2.5, so cash gates
+ * Tier 2. Progression stays slow through the checkout gains instead (#24):
+ * prompt service earns Tier 3's 3.5 around day 4 and Tier 4's 4.5 around
+ * day 8-10 (see tests/core/balance.test.ts). */
+export const STARTING_REPUTATION = 3;
 export const SHELF_CAPACITY = 8;
 export const DAY_LENGTH_SECONDS = 600;
 /** Balance tuning (#27): £300 every 5 days (a £60/day average, up from
