@@ -119,8 +119,8 @@ export function priceDemandFactor(state: GameState, productId: string): number {
 
 /**
  * One pick roll, classified (#28). A failed roll that would have succeeded
- * on a full shelf is blamed on low stock; otherwise on price when priced
- * above default, else on the shop's reputation (#27). Uses exactly one rng draw when in stock.
+ * on a full shelf is blamed on low stock; otherwise on the larger drag of
+ * price and the shop's reputation (#27). Uses exactly one rng draw when in stock.
  */
 export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource): PickOutcome {
   if (slot.stock <= 0) return 'out-of-stock';
@@ -130,9 +130,10 @@ export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource
     REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
   const roll = rng();
   if (roll < priceFactor * stockFactor * reputationFactor) return 'pick';
-  // Blame the first factor whose fix would have turned this roll into a pick.
+  // A full shelf would have sold: blame low stock. Otherwise blame whichever
+  // of price and reputation cut demand the most.
   if (roll < priceFactor * reputationFactor) return 'low-stock';
-  return priceFactor < 1 ? 'price' : 'reputation';
+  return priceFactor < reputationFactor ? 'price' : 'reputation';
 }
 
 export function spawnCustomer(

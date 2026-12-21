@@ -88,6 +88,26 @@ describe('pickOutcome', () => {
     if (!slot) throw new Error('expected shelf');
     expect(pickOutcome(state, slot, () => 0)).not.toBe('pick');
   });
+
+  it('blames reputation, not a slightly raised price, when reputation is the bigger drag', () => {
+    const state = createInitialState();
+    setStock(state, 'mouse', 8);
+    state.reputation = 0;
+    state.prices.mouse = 16.5; // 10% above default: price keeps 88% of demand
+    const slot = state.shelves[0];
+    if (!slot) throw new Error('expected shelf');
+    expect(pickOutcome(state, slot, () => 0.95)).toBe('reputation');
+  });
+
+  it('blames price when a steep price is the bigger drag', () => {
+    const state = createInitialState();
+    setStock(state, 'mouse', 8);
+    state.reputation = 5;
+    state.prices.mouse = 24; // 60% above default
+    const slot = state.shelves[0];
+    if (!slot) throw new Error('expected shelf');
+    expect(pickOutcome(state, slot, () => 0.95)).toBe('price');
+  });
 });
 
 describe('spawnCustomer', () => {
