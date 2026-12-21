@@ -7,6 +7,11 @@ export const MAX_CUSTOMERS = 4;
 export const FIRST_SPAWN_SECONDS = 5;
 export const SPAWN_INTERVAL_MIN_SECONDS = 10;
 export const SPAWN_INTERVAL_MAX_SECONDS = 18;
+/** Balance tuning (#27): pick chance scales from this fraction at
+ * reputation 0 up to 1 at reputation 5, so a shop whose reputation
+ * collapses (neglected shelves, walk-outs) also loses sales and can miss
+ * rent, instead of reputation only gating tiers. */
+export const REPUTATION_PICK_FLOOR = 0.25;
 export const ENTRANCE = { x: 0, z: 6.8 } as const;
 export const DOORWAY = { x: 0, z: 2.8 } as const;
 export const QUEUE_SPOTS: readonly { readonly x: number; readonly z: number }[] = [
@@ -91,7 +96,9 @@ export function decidePick(state: GameState, slot: ShelfSlot, rng: RandomSource)
   const ratio = current / product.defaultSellPrice;
   const priceFactor = Math.max(0.05, Math.min(1, 1 - (ratio - 1) * 1.2));
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
-  return rng() < priceFactor * stockFactor;
+  const reputationFactor =
+    REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
+  return rng() < priceFactor * stockFactor * reputationFactor;
 }
 
 export function spawnCustomer(

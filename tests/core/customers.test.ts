@@ -39,8 +39,9 @@ function stockOf(state: GameState, productId: string): number {
 }
 
 describe('decidePick', () => {
-  it('picks at the default price when fully stocked', () => {
+  it('picks at the default price when fully stocked and reputation is top', () => {
     const state = createInitialState();
+    state.reputation = 5;
     setStock(state, 'mouse', 8);
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
@@ -54,6 +55,19 @@ describe('decidePick', () => {
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
     expect(decidePick(state, slot, () => 0.5)).toBe(false);
+  });
+
+  it('picks less often as reputation falls (#27)', () => {
+    const state = createInitialState();
+    setStock(state, 'mouse', 8);
+    const slot = state.shelves[0];
+    if (!slot) throw new Error('expected shelf');
+    state.reputation = 5;
+    expect(decidePick(state, slot, () => 0.6)).toBe(true);
+    state.reputation = 0;
+    // At reputation 0 only a quarter of customers who would buy still do.
+    expect(decidePick(state, slot, () => 0.24)).toBe(true);
+    expect(decidePick(state, slot, () => 0.26)).toBe(false);
   });
 
   it('never picks when out of stock', () => {
@@ -102,6 +116,7 @@ describe('spawnCustomer', () => {
 describe('tickCustomers', () => {
   it('picking depletes shelf stock and the customer queues', () => {
     const state = createInitialState();
+    state.reputation = 5; // full pick chance, so the seeded picks succeed
     setStock(state, 'mouse', 5);
     const customer = spawnCustomer(state, createSeededRandom(3), 'mouse');
     const events = tickUntil(state, () => customer.phase === 'queued');
@@ -128,6 +143,7 @@ describe('tickCustomers', () => {
 
   it('queue is FIFO in arrival order', () => {
     const state = createInitialState();
+    state.reputation = 5; // full pick chance, so the seeded picks succeed
     setStock(state, 'mouse', 8);
     setStock(state, 'cable', 8);
     const first = spawnCustomer(state, createSeededRandom(5), 'mouse');
@@ -144,6 +160,7 @@ describe('tickCustomers', () => {
 
   it('patience decays only while queued and expiry sends them away', () => {
     const state = createInitialState();
+    state.reputation = 5; // full pick chance, so the seeded picks succeed
     setStock(state, 'mouse', 8);
     const customer = spawnCustomer(state, createSeededRandom(8), 'mouse');
     tickUntil(state, () => customer.phase === 'queued');
