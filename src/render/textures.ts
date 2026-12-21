@@ -183,6 +183,47 @@ export function makeCeilingTexture(seed = 5): THREE.CanvasTexture {
   return texture;
 }
 
+/**
+ * Retail slatwall (#29): pale panel with evenly spaced horizontal slat
+ * grooves, so gondola backs read as shop fixtures rather than bookcases.
+ */
+export function makeSlatwallTexture(seed = 6): THREE.CanvasTexture {
+  const texture = canvasTexture(256, seed, (ctx, size, rand) => {
+    ctx.fillStyle = '#e4e6e8';
+    ctx.fillRect(0, 0, size, size);
+    speckle(ctx, size, rand, 500, 0.08, true);
+    // Four slats per tile: dark groove, then a lit lip under it.
+    for (let i = 0; i < 4; i++) {
+      const y = i * (size / 4);
+      ctx.fillStyle = '#7d848c';
+      ctx.fillRect(0, y, size, 7);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, y + 7, size, 2);
+    }
+  });
+  // One tile ≈ 0.6 m tall on a 2.4 × 1.6 m panel.
+  texture.repeat.set(4, 2.6);
+  return texture;
+}
+
+/**
+ * Finished gondola back (#29), the face seen from the shopfront window:
+ * smooth blue-grey powder-coated steel, split into flush panels by fine seams.
+ */
+export function makeGondolaBackTexture(seed = 7): THREE.CanvasTexture {
+  const texture = canvasTexture(256, seed, (ctx, size, rand) => {
+    ctx.fillStyle = '#9aa6b2';
+    ctx.fillRect(0, 0, size, size);
+    speckle(ctx, size, rand, 700, 0.06, false);
+    ctx.fillStyle = 'rgba(20,24,28,0.7)';
+    ctx.fillRect(0, 0, 3, size);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(3, 0, 2, size);
+  });
+  texture.repeat.set(3, 1);
+  return texture;
+}
+
 /** Shared materials — the single home for shop surfaces. */
 export const FLOOR_MAT = new THREE.MeshStandardMaterial({
   map: makeFloorTexture(),
@@ -215,9 +256,32 @@ export const BACK_ROOM_FLOOR_MAT = new THREE.MeshStandardMaterial({
   roughness: 1,
 });
 export const HOUSING_MAT = new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.6 });
+/* Retail gondola shelving (#29). */
+export const SLATWALL_MAT = new THREE.MeshStandardMaterial({
+  map: makeSlatwallTexture(),
+  roughness: 0.55,
+  metalness: 0.1,
+});
+export const GONDOLA_BACK_MAT = new THREE.MeshStandardMaterial({
+  map: makeGondolaBackTexture(),
+  roughness: 0.5,
+  metalness: 0.15,
+});
+/** Uprights, base plinth and end panels: dark powder-coated steel. */
+export const GONDOLA_FRAME_MAT = new THREE.MeshStandardMaterial({
+  color: 0x2c3137,
+  roughness: 0.4,
+  metalness: 0.6,
+});
+/** Shelf decks: pale grey steel. */
+export const GONDOLA_DECK_MAT = new THREE.MeshStandardMaterial({
+  color: 0xc9cdd2,
+  roughness: 0.35,
+  metalness: 0.5,
+});
 
 /** Materials owned by this module; disposal must never release them. */
-export const sharedMaterials: ReadonlySet<THREE.Material> = new Set([
+const sharedMaterialSet = new Set<THREE.Material>([
   FLOOR_MAT,
   WALL_MAT,
   SHELF_MAT,
@@ -226,7 +290,12 @@ export const sharedMaterials: ReadonlySet<THREE.Material> = new Set([
   CEILING_MAT,
   BACK_ROOM_FLOOR_MAT,
   HOUSING_MAT,
+  SLATWALL_MAT,
+  GONDOLA_BACK_MAT,
+  GONDOLA_FRAME_MAT,
+  GONDOLA_DECK_MAT,
 ]);
+export const sharedMaterials: ReadonlySet<THREE.Material> = sharedMaterialSet;
 
 /* Geometry cache: primitive geometry is shared so refreshes do not
  * allocate new GPU buffers for the same shape. */
@@ -258,6 +327,22 @@ const allCachedGeometries = new Set<THREE.BufferGeometry>();
 
 export function isCachedGeometry(geometry: THREE.BufferGeometry): boolean {
   return allCachedGeometries.has(geometry);
+}
+
+/**
+ * Mark every geometry and material under `object` as shared, so
+ * disposeGroupContents never releases them. For long-lived templates
+ * whose clones (which share geometry and materials) are rebuilt often.
+ */
+export function retainShared(object: THREE.Object3D): void {
+  object.traverse((node) => {
+    if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
+      const mesh = node as THREE.Mesh;
+      allCachedGeometries.add(mesh.geometry);
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of materials) sharedMaterialSet.add(material);
+    }
+  });
 }
 
 /**
