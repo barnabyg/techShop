@@ -492,17 +492,20 @@ function simulate(delta: number): void {
   applyEmptyShelfDrag(state, delta);
 }
 
-function tick(): void {
-  requestAnimationFrame(tick);
-  // Always read the clock so resuming after a pause does not jump ahead.
-  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
-  const paused = isSimulationPaused({
+function simulationPaused(): boolean {
+  return isSimulationPaused({
     pointerLocked: document.pointerLockElement === gameCanvas,
     orderScreenOpen: orderScreen.isOpen,
     checkoutScreenOpen: checkoutScreen.isOpen,
     daySummaryOpen: summaryOpen,
   });
-  if (!paused) simulate(delta);
+}
+
+function tick(): void {
+  requestAnimationFrame(tick);
+  // Always read the clock so resuming after a pause does not jump ahead.
+  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
+  if (!simulationPaused()) simulate(delta);
   if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   renderQueue();
   customerRenderer.update(state);
@@ -574,6 +577,16 @@ interface TechShopDebug {
   };
   /** Re-run shelf + storage refreshes against current state (e2e only). */
   refresh(): void;
+  /**
+   * Run the real simulation forward in fixed 0.1s steps until a customer
+   * is queued at the till or `maxSeconds` of game time pass; returns the
+   * game seconds advanced. Game time otherwise advances with the frame
+   * rate (capped per frame), so on a slow software-rendered CI runner it
+   * runs well below wall-clock speed and fixed wall-clock waits for
+   * customers time out (#31). Throws while the simulation is paused (#25) so a
+   * lost pointer lock fails loudly instead of silently stalling.
+   */
+  advanceUntilQueued(maxSeconds: number): number;
 }
 
 declare global {
@@ -604,6 +617,17 @@ if (new URLSearchParams(window.location.search).has('e2e')) {
     },
     refresh(): void {
       refreshAll();
+    },
+    advanceUntilQueued(maxSeconds: number): number {
+      if (simulationPaused()) throw new Error('advanceUntilQueued: simulation is paused');
+      const step = 0.1;
+      let advanced = 0;
+      while (advanced < maxSeconds) {
+        if (queuedCustomers(state).length > 0) break;
+        simulate(step);
+        advanced += step;
+      }
+      return advanced;
     },
   };
 }

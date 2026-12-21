@@ -24,6 +24,7 @@ interface TechShopHandle {
   state: StateSnapshot;
   teleport(x: number, z: number): void;
   pointerLocked?: boolean;
+  advanceUntilQueued(maxSeconds: number): number;
 }
 
 // Handle lookups must be inlined in every evaluate callback: functions
@@ -163,8 +164,20 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
     for (const slot of handle.state.shelves) slot.stock = 8;
   });
 
-  // 3. Wait for a customer to browse, pick and join the till queue, then serve them.
-  await expect(page.locator('#queue')).toBeVisible({ timeout: 90_000 });
+  // 3. Let a customer browse, pick and join the till queue, then serve them.
+  // Fast-forward the real simulation rather than waiting on wall-clock
+  // time: game time tracks the frame rate, and on a software-rendered CI
+  // runner it runs at a fraction of real time, so a fixed wall-clock wait
+  // for random spawns timed out (#31). Locally a customer queues within
+  // ~30 game seconds; 300 leaves ample room for unlucky dice.
+  await ensureLocked(page);
+  const advanced = await page.evaluate(() => {
+    const handle = (window as unknown as { __techshop?: TechShopHandle }).__techshop;
+    if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
+    return handle.advanceUntilQueued(300);
+  });
+  expect(advanced).toBeLessThan(300);
+  await expect(page.locator('#queue')).toBeVisible();
   const cashBeforeSale = (await snapshot(page)).cash;
   await teleport(page, -7.4, 1.8);
   await pressE(page);
