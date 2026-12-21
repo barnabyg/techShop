@@ -5,7 +5,7 @@ import globals from 'globals';
 
 export default defineConfig(
   {
-    ignores: ['dist/', 'node_modules/', 'coverage/', 'playwright-report/'],
+    ignores: ['dist/', 'node_modules/', 'coverage/', 'playwright-report/', '.claude/'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
