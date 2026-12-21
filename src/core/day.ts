@@ -1,4 +1,3 @@
-import { latchTierUnlocks } from './catalogue.js';
 import { DAY_LENGTH_SECONDS, RENT_AMOUNT, RENT_EVERY_DAYS, type GameState } from './state.js';
 
 export interface DailySummary {
@@ -53,7 +52,6 @@ export function isBankrupt(state: GameState): boolean {
  */
 export function tickDay(state: GameState, dt: number): DayEvent[] {
   const events: DayEvent[] = [];
-  latchTierUnlocks(state);
   if (dt <= 0) return events;
   let remaining = dt;
   while (remaining > 0) {
