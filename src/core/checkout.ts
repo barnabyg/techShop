@@ -1,4 +1,4 @@
-import { productById } from './catalogue.js';
+import { latchTierUnlocks, productById } from './catalogue.js';
 import { queuedCustomers, type BasketItem, type Customer } from './customers.js';
 import type { GameState } from './state.js';
 import type { Result } from './inventory.js';
@@ -76,6 +76,7 @@ export function checkoutCustomer(state: GameState, customerId?: string): Result<
   state.salesTodayUnits += units;
   state.reputation = clampReputation(state.reputation + reputationDelta);
   state.customers = state.customers.filter((customer) => customer.id !== front.id);
+  latchTierUnlocks(state);
   return {
     ok: true,
     value: {

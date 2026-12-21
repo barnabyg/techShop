@@ -1,4 +1,4 @@
-import { productById } from './catalogue.js';
+import { latchTierUnlocks, productById } from './catalogue.js';
 import type { GameState, StorageCrate } from './state.js';
 
 export type Result<T> =
@@ -91,6 +91,9 @@ export function placeOrder(state: GameState, lines: readonly OrderLine[]): Resul
   for (const [productId, quantity] of merged) {
     total += productById(productId).wholesaleCost * quantity;
   }
+  // Latch before spending: an order must not re-lock a tier whose
+  // threshold the current cash meets.
+  latchTierUnlocks(state);
   if (total > state.cash) {
     return {
       ok: false,
