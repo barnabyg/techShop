@@ -3,7 +3,7 @@ import {
   ENTRANCE,
   MAX_CUSTOMERS,
   createSeededRandom,
-  decidePick,
+  pickOutcome,
   queuePosition,
   queuedCustomers,
   spawnCustomer,
@@ -50,14 +50,14 @@ function stockOf(state: GameState, productId: string): number {
   return slot.stock;
 }
 
-describe('decidePick', () => {
+describe('pickOutcome', () => {
   it('picks at the default price when fully stocked and reputation is top', () => {
     const state = createInitialState();
     state.reputation = 5;
     setStock(state, 'mouse', 8);
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0.99)).toBe(true);
+    expect(pickOutcome(state, slot, () => 0.99)).toBe('pick');
   });
 
   it('is unlikely at a doubled price with a single unit left', () => {
@@ -66,7 +66,7 @@ describe('decidePick', () => {
     state.prices.mouse = 30; // double the £15 default
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0.5)).toBe(false);
+    expect(pickOutcome(state, slot, () => 0.5)).not.toBe('pick');
   });
 
   it('picks less often as reputation falls (#27)', () => {
@@ -75,18 +75,18 @@ describe('decidePick', () => {
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
     state.reputation = 5;
-    expect(decidePick(state, slot, () => 0.6)).toBe(true);
+    expect(pickOutcome(state, slot, () => 0.6)).toBe('pick');
     state.reputation = 0;
     // At reputation 0 only a quarter of customers who would buy still do.
-    expect(decidePick(state, slot, () => 0.24)).toBe(true);
-    expect(decidePick(state, slot, () => 0.26)).toBe(false);
+    expect(pickOutcome(state, slot, () => 0.24)).toBe('pick');
+    expect(pickOutcome(state, slot, () => 0.26)).not.toBe('pick');
   });
 
   it('never picks when out of stock', () => {
     const state = createInitialState();
     const slot = state.shelves[0];
     if (!slot) throw new Error('expected shelf');
-    expect(decidePick(state, slot, () => 0)).toBe(false);
+    expect(pickOutcome(state, slot, () => 0)).not.toBe('pick');
   });
 });
 

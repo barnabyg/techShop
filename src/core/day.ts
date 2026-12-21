@@ -1,8 +1,5 @@
-import { DAY_LENGTH_SECONDS, RENT_AMOUNT, RENT_EVERY_DAYS, type GameState } from './state.js';
-
 import { latchTierUnlocks } from './catalogue.js';
-
-export { isTierUnlocked, latchTierUnlocks, unlockedTiers } from './catalogue.js';
+import { DAY_LENGTH_SECONDS, RENT_AMOUNT, RENT_EVERY_DAYS, type GameState } from './state.js';
 
 export interface DailySummary {
   /** The day that just finished. */

@@ -107,14 +107,6 @@ function nextCustomerId(state: GameState): string {
 }
 
 /**
- * Whether a customer picks from this shelf: out of stock never picks,
- * expensive items are less likely, plentiful stock is more likely.
- */
-export function decidePick(state: GameState, slot: ShelfSlot, rng: RandomSource): boolean {
-  return pickOutcome(state, slot, rng) === 'pick';
-}
-
-/**
  * Price multiplier on pick chance: 1 at or below the default sell price,
  * falling 1.2 per unit of price ratio above it, floored at 0.05.
  */
@@ -349,16 +341,19 @@ function attemptPickWithRng(
 ): void {
   customer.pickAttempted = true;
   const slot = state.shelves.find((entry) => entry.productId === customer.wantedProductId);
-  const outcome: PickOutcome = slot ? pickOutcome(state, slot, rng) : 'out-of-stock';
-  if (outcome === 'pick' && slot) {
-    takeUnit(customer, slot);
-    events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
+  const outcome = slot ? pickOutcome(state, slot, rng) : 'out-of-stock';
+  if (outcome === 'pick') {
+    // pickOutcome only runs (and so only returns 'pick') when slot exists.
+    if (slot) {
+      takeUnit(customer, slot);
+      events.push({ type: 'picked', customerId: customer.id, productId: slot.productId });
+    }
   } else if (customer.basket.length === 0) {
     customer.phase = 'leaving';
     events.push({
       type: 'left',
       customerId: customer.id,
-      reason: outcome === 'pick' ? 'out-of-stock' : outcome,
+      reason: outcome,
       productId: customer.wantedProductId,
     });
     return;
