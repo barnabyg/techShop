@@ -30,11 +30,16 @@ export function departureMessage(event: LeftEvent): string {
   }
 }
 
+/** "1 item" / "3 items". */
+export function itemCount(units: number): string {
+  return `${String(units)} ${units === 1 ? 'item' : 'items'}`;
+}
+
 /** One till-queue row: position, basket size and total, patience left. */
 export function queueRowText(state: GameState, customer: Customer, index: number): string {
   const units = customer.basket.reduce((sum, item) => sum + item.quantity, 0);
   const total = basketTotal(state, customer);
-  return `${String(index + 1)}. ${String(units)} ${units === 1 ? 'item' : 'items'}, £${total.toFixed(2)} — ${String(Math.ceil(customer.patience))}s`;
+  return `${String(index + 1)}. ${itemCount(units)}, £${total.toFixed(2)} — ${String(Math.ceil(customer.patience))}s`;
 }
 
 export const PRICE_DEMAND_EXPLANATION =

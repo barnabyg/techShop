@@ -1,4 +1,5 @@
 import { basketLines, basketTotal, checkoutCustomer, frontCustomer } from '../core/checkout.js';
+import { itemCount } from '../core/feedback.js';
 import type { GameState } from '../core/state.js';
 
 export interface CheckoutScreenDeps {
@@ -99,9 +100,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
       return;
     }
     const units = result.value.units;
-    deps.toast(
-      `Sale complete: ${money(result.value.total)} for ${String(units)} ${units === 1 ? 'item' : 'items'}.`,
-    );
+    deps.toast(`Sale complete: ${money(result.value.total)} for ${itemCount(units)}.`);
     deps.onSale?.();
     deps.onStateChanged();
     close();

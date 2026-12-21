@@ -271,14 +271,8 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
           customer.wantedProductId;
       if (isWantedShelf && !customer.pickAttempted) {
         attemptPickWithRng(state, customer, rng, events);
-      } else if (
-        waypoint?.browse === true &&
-        customer.waypointIndex < customer.waypoints.length - 1
-      ) {
-        attemptImpulsePick(state, customer, waypoint, rng, events);
-        customer.waypointIndex += 1;
-        if (customer.phase === 'entering') customer.phase = 'browsing';
       } else if (customer.waypointIndex < customer.waypoints.length - 1) {
+        if (waypoint?.browse === true) attemptImpulsePick(state, customer, waypoint, rng, events);
         customer.waypointIndex += 1;
         if (customer.phase === 'entering') customer.phase = 'browsing';
       } else if (!customer.pickAttempted) {

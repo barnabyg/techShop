@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PRICE_DEMAND_EXPLANATION,
   departureMessage,
+  itemCount,
   priceDemandHint,
   queueRowText,
 } from '../../src/core/feedback.js';
@@ -92,5 +93,13 @@ describe('priceDemandHint', () => {
   it('explains the pricing rule', () => {
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/below the default/i);
     expect(PRICE_DEMAND_EXPLANATION).toMatch(/above/i);
+  });
+});
+
+describe('itemCount', () => {
+  it('pluralises item counts', () => {
+    expect(itemCount(1)).toBe('1 item');
+    expect(itemCount(0)).toBe('0 items');
+    expect(itemCount(3)).toBe('3 items');
   });
 });
