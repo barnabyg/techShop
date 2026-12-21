@@ -3,13 +3,18 @@ import type { Customer } from './customers.js';
 
 export const STARTING_CASH = 250;
 export const STARTING_DAY = 1;
-export const STARTING_REPUTATION = 3;
+/** Balance tuning (#27): starts below Tier 2's 2.5 (was 3) so reputation
+ * gates progression from day one; prompt service earns Tier 2 around
+ * day 3 and Tier 4's 4.5 not before day 5 (see tests/core/balance.test.ts). */
+export const STARTING_REPUTATION = 2;
 export const SHELF_CAPACITY = 8;
 export const DAY_LENGTH_SECONDS = 600;
-/** Balance tuning (#8): £125 every 5 days (a £25/day average, up from
- * £20), charged as a lump sum on rollover into days 6, 11, … so an
- * empty shop cannot coast indefinitely and rent constrains expansion. */
-export const RENT_AMOUNT = 125;
+/** Balance tuning (#27): £300 every 5 days (a £60/day average, up from
+ * #8's £125), charged as a lump sum on rollover into days 6, 11, … At
+ * £125 rent never approached daily sales of £500+; now a shop that sinks
+ * all its cash into stock the morning rent falls due can miss it, while
+ * one that holds back a reserve stays comfortably solvent. */
+export const RENT_AMOUNT = 300;
 export const RENT_EVERY_DAYS = 5;
 
 /**
