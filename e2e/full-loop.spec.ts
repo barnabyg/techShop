@@ -185,7 +185,11 @@ test('full loop: order, carry, restock, serve, day rollover', async ({ page }) =
   await pressE(page);
   await expect(page.locator('.checkout-screen')).toBeVisible();
   await expect(page.locator('.checkout-pay')).toBeEnabled();
-  await page.locator('.checkout-pay').click();
+  // The checkout screen is static (the simulation is paused behind it), so
+  // skip Playwright's frame-by-frame stability wait, which a
+  // software-rendered CI runner stretched past the test timeout (#24).
+  // The sale toast below proves the click landed on the button.
+  await page.locator('.checkout-pay').click({ force: true });
   await expect(page.locator('#toast')).toContainText('Sale complete:');
   expect((await snapshot(page)).cash).toBeGreaterThan(cashBeforeSale);
 

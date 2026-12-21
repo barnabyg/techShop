@@ -47,7 +47,7 @@ test('mute toggle persists across reloads', async ({ page }) => {
 test('an out-of-stock walk-out shows an alert naming the product', async ({ page }) => {
   await page.goto('/?e2e=1');
   await clickIn(page);
-  await page.evaluate(() => {
+  const alerts = await page.evaluate(() => {
     const handle = (window as unknown as { __techshop?: Handle }).__techshop;
     if (!handle) throw new Error('__techshop debug handle missing (load the page with ?e2e=1)');
     handle.state.customers = [];
@@ -70,10 +70,12 @@ test('an out-of-stock walk-out shows an alert naming the product', async ({ page
     });
     // Step the simulation so the pick is attempted against the empty shelf.
     handle.advance(1);
+    // Read the alert in the same task: alerts expire after a few
+    // wall-clock seconds, which a software-rendered CI runner can spend
+    // on one frame before a polling assertion first looks (#24).
+    return document.getElementById('alerts')?.textContent ?? '';
   });
-  await expect(page.locator('#alerts')).toContainText(
-    'A customer left — Stereo Headset out of stock',
-  );
+  expect(alerts).toContain('A customer left — Stereo Headset out of stock');
 });
 
 test('the ordering screen explains how price affects demand', async ({ page }) => {
