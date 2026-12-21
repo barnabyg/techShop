@@ -1,5 +1,5 @@
 import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
-import { customerRoute, SHOPFRONT_DOOR_X } from './layout.js';
+import { customerRoute, SHOPFRONT_DOOR_X, type Point } from './layout.js';
 import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -259,55 +259,39 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
       customer.phase = 'done';
       continue;
     }
-    const step = customer.speed * dt;
     // Walk around shelves, counters and walls via the aisle waypoints.
-    const route = customerRoute(customer.position, target);
-    const next = route[0] ?? target;
-    if (route.length > 1) {
-      moveTowards(customer, next, step);
+    if (!walkRoute(customer, customerRoute(customer.position, target), customer.speed * dt)) {
       continue;
     }
-    const dx = target.x - customer.position.x;
-    const dz = target.z - customer.position.z;
-    const distance = Math.hypot(dx, dz);
-    if (distance <= Math.max(step, 0.3)) {
-      customer.position = { x: target.x, z: target.z };
-      if (customer.phase === 'entering' || customer.phase === 'browsing') {
-        const waypoint = customer.waypoints[customer.waypointIndex];
-        const isWantedShelf =
-          waypoint?.shelfId !== undefined &&
-          state.shelves.find((slot) => slot.id === waypoint.shelfId)?.productId ===
-            customer.wantedProductId;
-        if (isWantedShelf && !customer.pickAttempted) {
-          attemptPickWithRng(state, customer, rng, events);
-        } else if (
-          waypoint?.browse === true &&
-          customer.waypointIndex < customer.waypoints.length - 1
-        ) {
-          attemptImpulsePick(state, customer, waypoint, rng, events);
-          customer.waypointIndex += 1;
-          if (customer.phase === 'entering') customer.phase = 'browsing';
-        } else if (customer.waypointIndex < customer.waypoints.length - 1) {
-          customer.waypointIndex += 1;
-          if (customer.phase === 'entering') customer.phase = 'browsing';
-        } else if (!customer.pickAttempted) {
-          // Last waypoint without a matching shelf marker: still attempt once.
-          attemptPickWithRng(state, customer, rng, events);
-        } else {
-          customer.phase = 'toQueue';
-        }
-      } else if (customer.phase === 'toQueue') {
-        customer.phase = 'queued';
-        events.push({ type: 'queued', customerId: customer.id });
-      } else if (customer.phase === 'leaving') {
-        customer.phase = 'done';
+    if (customer.phase === 'entering' || customer.phase === 'browsing') {
+      const waypoint = customer.waypoints[customer.waypointIndex];
+      const isWantedShelf =
+        waypoint?.shelfId !== undefined &&
+        state.shelves.find((slot) => slot.id === waypoint.shelfId)?.productId ===
+          customer.wantedProductId;
+      if (isWantedShelf && !customer.pickAttempted) {
+        attemptPickWithRng(state, customer, rng, events);
+      } else if (
+        waypoint?.browse === true &&
+        customer.waypointIndex < customer.waypoints.length - 1
+      ) {
+        attemptImpulsePick(state, customer, waypoint, rng, events);
+        customer.waypointIndex += 1;
+        if (customer.phase === 'entering') customer.phase = 'browsing';
+      } else if (customer.waypointIndex < customer.waypoints.length - 1) {
+        customer.waypointIndex += 1;
+        if (customer.phase === 'entering') customer.phase = 'browsing';
+      } else if (!customer.pickAttempted) {
+        // Last waypoint without a matching shelf marker: still attempt once.
+        attemptPickWithRng(state, customer, rng, events);
+      } else {
+        customer.phase = 'toQueue';
       }
-    } else {
-      customer.position = {
-        x: customer.position.x + (dx / distance) * step,
-        z: customer.position.z + (dz / distance) * step,
-      };
-      customer.facing = Math.atan2(dx, dz);
+    } else if (customer.phase === 'toQueue') {
+      customer.phase = 'queued';
+      events.push({ type: 'queued', customerId: customer.id });
+    } else if (customer.phase === 'leaving') {
+      customer.phase = 'done';
     }
   }
   // Keep the queue FIFO and compact: reassign slots in arrival order.
@@ -318,20 +302,35 @@ export function tickCustomers(state: GameState, dt: number, rng: RandomSource): 
   return events;
 }
 
-/** Step towards an intermediate route point, stopping on it rather than overshooting. */
-function moveTowards(customer: Customer, point: { x: number; z: number }, step: number): void {
-  const dx = point.x - customer.position.x;
-  const dz = point.z - customer.position.z;
-  const distance = Math.hypot(dx, dz);
-  if (distance <= step) {
+/** Customers snap onto their final target once this close to it. */
+const ARRIVAL_RADIUS = 0.3;
+
+/**
+ * Walk up to `step` metres along `route` (ending at the target), carrying
+ * what is left of the step past each corner so turns cost no time.
+ * Returns true once the customer stands on the target.
+ */
+function walkRoute(customer: Customer, route: readonly Point[], step: number): boolean {
+  let remaining = step;
+  for (let i = 0; i < route.length; i++) {
+    const point = route[i];
+    if (!point) break;
+    const dx = point.x - customer.position.x;
+    const dz = point.z - customer.position.z;
+    const distance = Math.hypot(dx, dz);
+    const isTarget = i === route.length - 1;
+    if (distance > 0) customer.facing = Math.atan2(dx, dz);
+    if (distance > remaining && !(isTarget && distance <= ARRIVAL_RADIUS)) {
+      customer.position = {
+        x: customer.position.x + (dx / distance) * remaining,
+        z: customer.position.z + (dz / distance) * remaining,
+      };
+      return false;
+    }
     customer.position = { x: point.x, z: point.z };
-  } else {
-    customer.position = {
-      x: customer.position.x + (dx / distance) * step,
-      z: customer.position.z + (dz / distance) * step,
-    };
+    remaining -= distance;
   }
-  if (distance > 0) customer.facing = Math.atan2(dx, dz);
+  return true;
 }
 
 function attemptPickWithRng(

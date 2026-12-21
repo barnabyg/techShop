@@ -12,7 +12,7 @@ import {
   type CustomerEvent,
   type RandomSource,
 } from '../../src/core/customers.js';
-import { createInitialState, type GameState } from '../../src/core/state.js';
+import { createInitialState, shelfFrontPosition, type GameState } from '../../src/core/state.js';
 import { CATALOGUE } from '../../src/core/catalogue.js';
 import { checkoutCustomer } from '../../src/core/checkout.js';
 import {
@@ -21,6 +21,7 @@ import {
   SHOPFRONT_DOOR_HALF_WIDTH,
   SHOPFRONT_DOOR_X,
   TILL_FOOTPRINT,
+  customerRoute,
   type Point,
   type Rect,
 } from '../../src/core/layout.js';
@@ -207,6 +208,33 @@ describe('tickCustomers', () => {
       customerId: customer.id,
       reason: 'patience',
     });
+  });
+});
+
+describe('customer movement', () => {
+  it('keeps walking past route corners within one tick instead of stopping on them', () => {
+    const state = createInitialState();
+    const customer = spawnCustomer(state, createSeededRandom(3), 'mouse');
+    // From the front of the first shelf row to the front of the second:
+    // the second row is in the way, so the route turns corners.
+    const from = shelfFrontPosition(0);
+    const to = shelfFrontPosition(6);
+    const route = customerRoute(from, to);
+    expect(route.length).toBeGreaterThan(1);
+    let length = 0;
+    let previous: Point = from;
+    for (const point of route) {
+      length += Math.hypot(point.x - previous.x, point.z - previous.z);
+      previous = point;
+    }
+    customer.position = { ...from };
+    customer.phase = 'browsing';
+    customer.waypoints.splice(0, customer.waypoints.length, { ...to });
+    customer.waypointIndex = 0;
+    customer.pickAttempted = true;
+    // Exactly enough time to walk the whole route (plus a hair).
+    tickCustomers(state, (length + 0.01) / customer.speed, createSeededRandom(4));
+    expect(customer.phase).toBe('toQueue');
   });
 });
 
