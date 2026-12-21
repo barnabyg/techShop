@@ -133,6 +133,11 @@ export function priceDemandFactor(state: GameState, productId: string): number {
   return Math.max(PRICE_DEMAND_FLOOR, Math.min(1, 1 - (ratio - 1) * PRICE_DEMAND_SLOPE));
 }
 
+/** Reputation multiplier on pick chance: REPUTATION_PICK_FLOOR at 0, 1 at 5. */
+export function reputationDemandFactor(state: Pick<GameState, 'reputation'>): number {
+  return REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
+}
+
 /**
  * One pick roll, classified (#28). A failed roll that would have succeeded
  * on a full shelf is blamed on low stock; otherwise on the larger drag of
@@ -142,8 +147,7 @@ export function pickOutcome(state: GameState, slot: ShelfSlot, rng: RandomSource
   if (slot.stock <= 0) return 'out-of-stock';
   const priceFactor = priceDemandFactor(state, slot.productId);
   const stockFactor = 0.4 + 0.6 * (slot.stock / slot.capacity);
-  const reputationFactor =
-    REPUTATION_PICK_FLOOR + (1 - REPUTATION_PICK_FLOOR) * (state.reputation / 5);
+  const reputationFactor = reputationDemandFactor(state);
   const roll = rng();
   if (roll < priceFactor * stockFactor * reputationFactor) return 'pick';
   // A full shelf would have sold: blame low stock. Otherwise blame whichever

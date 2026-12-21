@@ -3,7 +3,9 @@ import { basketTotal } from './checkout.js';
 import {
   PRICE_DEMAND_FLOOR,
   PRICE_DEMAND_SLOPE,
+  REPUTATION_PICK_FLOOR,
   priceDemandFactor,
+  reputationDemandFactor,
   type Customer,
   type CustomerEvent,
 } from './customers.js';
@@ -55,9 +57,17 @@ export function queueRowText(state: GameState, customer: Customer, index: number
 
 const percent = (fraction: number): string => `${String(Math.round(fraction * 100))}%`;
 
-export const PRICE_DEMAND_EXPLANATION = `Pricing below the default does not attract more customers. Each 10% above the default cuts the chance a customer buys by ${percent(PRICE_DEMAND_SLOPE / 10)}, down to a ${percent(PRICE_DEMAND_FLOOR)} floor.`;
+export const PRICE_DEMAND_EXPLANATION = `Pricing below the default does not attract more customers. Each 10% above the default cuts the chance a customer buys by ${percent(PRICE_DEMAND_SLOPE / 10)}, down to a ${percent(PRICE_DEMAND_FLOOR)} floor. Reputation scales demand too: at reputation 0 customers buy ${percent(REPUTATION_PICK_FLOOR)} as often as at 5.`;
 
-/** Expected-demand indicator for a product at its current sell price. */
+/** Price and reputation multipliers on pick chance combined (stock aside). */
+export function expectedDemandFactor(state: GameState, productId: string): number {
+  return priceDemandFactor(state, productId) * reputationDemandFactor(state);
+}
+
+/**
+ * Expected-demand indicator for a product at its current sell price and
+ * the shop's current reputation (stock level aside).
+ */
 export function priceDemandHint(state: GameState, productId: string): string {
   const product = productById(productId);
   const price = sellPrice(state, productId);
@@ -67,5 +77,8 @@ export function priceDemandHint(state: GameState, productId: string): string {
       : price < product.defaultSellPrice
         ? 'below default adds no demand'
         : 'at default price';
-  return `Demand ${percent(priceDemandFactor(state, productId))} — ${note}`;
+  const reputation = reputationDemandFactor(state);
+  const demand = percent(expectedDemandFactor(state, productId));
+  const reputationNote = reputation < 1 ? `; reputation cuts ${percent(1 - reputation)}` : '';
+  return `Demand ${demand} — ${note}${reputationNote}`;
 }

@@ -1,5 +1,9 @@
 import { CATALOGUE, TIERS, isTierUnlocked, sellPrice, type Product } from '../core/catalogue.js';
-import { PRICE_DEMAND_EXPLANATION, priceDemandHint } from '../core/feedback.js';
+import {
+  PRICE_DEMAND_EXPLANATION,
+  expectedDemandFactor,
+  priceDemandHint,
+} from '../core/feedback.js';
 import { placeOrder, setSellPrice } from '../core/inventory.js';
 import type { GameState } from '../core/state.js';
 
@@ -86,7 +90,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
       priceInput.value = String(current);
       marginEl.textContent = `Margin ${money(current - product.wholesaleCost)}`;
       demandEl.textContent = priceDemandHint(deps.state, product.id);
-      demandEl.dataset.reduced = String(current > product.defaultSellPrice);
+      demandEl.dataset.reduced = String(expectedDemandFactor(deps.state, product.id) < 1);
     }
 
     priceInput.addEventListener('change', () => {

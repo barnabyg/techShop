@@ -90,9 +90,14 @@ test('the ordering screen explains how price affects demand', async ({ page }) =
   await expect(page.locator('.order-screen')).toBeVisible();
   await expect(page.locator('.order-pricing-hint')).toContainText('below the default');
   const row = page.locator('[data-product-id="mouse"]');
-  await expect(row.locator('.order-demand')).toHaveText('Demand 100% — at default price');
+  // A fresh shop's neutral reputation (3/5) converts 80% of willing buyers.
+  await expect(row.locator('.order-demand')).toHaveText(
+    'Demand 80% — at default price; reputation cuts 20%',
+  );
   const price = row.locator('input[aria-label="Wireless Mouse sell price"]');
   await price.fill('22.5');
   await price.dispatchEvent('change');
-  await expect(row.locator('.order-demand')).toHaveText('Demand 40% — above default');
+  await expect(row.locator('.order-demand')).toHaveText(
+    'Demand 32% — above default; reputation cuts 20%',
+  );
 });
