@@ -30,6 +30,8 @@ export const DOORWAY_HALF_WIDTH = 1;
 /** Customer door in the north (shopfront) wall, beside the window. */
 export const SHOPFRONT_DOOR_X = 6.8;
 export const SHOPFRONT_DOOR_HALF_WIDTH = 0.6;
+/** Just inside the shopfront door: where customers enter and leave the floor. */
+export const SHOPFRONT_DOORWAY: Point = { x: SHOPFRONT_DOOR_X, z: -6.4 };
 
 /** Back-room door: hinged at the doorway's west post, ajar into the back room. */
 export const BACK_ROOM_DOOR_HINGE: Point = { x: -0.93, z: PARTITION_Z };
@@ -87,7 +89,7 @@ export const PLAYER_RADIUS = 0.35;
  * up the gap between the shelf bays to the shopfront window. Camera
  * forward is (-sin yaw, -cos yaw), so yaw 0 faces -z.
  */
-export const PLAYER_START: { readonly x: number; readonly z: number; readonly yaw: number } = {
+export const PLAYER_START: Point & { readonly yaw: number } = {
   x: 0,
   z: 2.5,
   yaw: 0,
@@ -225,7 +227,7 @@ const GAP_X = [-6.8, -3.4, 0, 3.4, 6.8] as const;
 export const ROUTE_NODES: readonly Point[] = [
   ...AISLE_LANES_Z.flatMap((z) => GAP_X.map((x) => ({ x, z }))),
   ...[-6.3, -3.4, 0, 3.4, 6.3].map((x) => ({ x, z: 2.85 })),
-  { x: SHOPFRONT_DOOR_X, z: -6.4 },
+  SHOPFRONT_DOORWAY,
 ];
 
 const NODE_VISIBLE: readonly (readonly boolean[])[] = ROUTE_NODES.map((a) =>

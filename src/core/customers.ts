@@ -1,5 +1,11 @@
 import { CATALOGUE, isTierUnlocked, productById } from './catalogue.js';
-import { customerCanWalkStraight, customerRoute, SHOPFRONT_DOOR_X, type Point } from './layout.js';
+import {
+  customerCanWalkStraight,
+  customerRoute,
+  SHOPFRONT_DOOR_X,
+  SHOPFRONT_DOORWAY,
+  type Point,
+} from './layout.js';
 import { shelfFrontPosition, type GameState, type ShelfSlot } from './state.js';
 
 export const MAX_CUSTOMERS = 4;
@@ -18,9 +24,9 @@ export const REPUTATION_PICK_FLOOR = 0.25;
  * (#26): they spawn on the street just outside it and step through to
  * DOORWAY. The back room (z > 3.5) is staff only.
  */
-export const ENTRANCE = { x: SHOPFRONT_DOOR_X, z: -7.6 } as const;
-export const DOORWAY = { x: SHOPFRONT_DOOR_X, z: -6.4 } as const;
-export const QUEUE_SPOTS: readonly { readonly x: number; readonly z: number }[] = [
+export const ENTRANCE: Point = { x: SHOPFRONT_DOOR_X, z: -7.6 };
+export const DOORWAY: Point = SHOPFRONT_DOORWAY;
+export const QUEUE_SPOTS: readonly Point[] = [
   { x: -7.6, z: 2.9 },
   { x: -6.5, z: 2.9 },
   { x: -5.4, z: 2.9 },
@@ -34,9 +40,7 @@ export interface BasketItem {
   quantity: number;
 }
 
-export interface Waypoint {
-  readonly x: number;
-  readonly z: number;
+export interface Waypoint extends Point {
   readonly shelfId?: string;
   /** A shelf the customer only browses: they may impulse-pick there (#28). */
   readonly browse?: boolean;
@@ -58,7 +62,7 @@ export interface Customer {
   phase: CustomerPhase;
   readonly wantedProductId: string;
   readonly basket: BasketItem[];
-  position: { x: number; z: number };
+  position: Point;
   facing: number;
   readonly speed: number;
   patience: number;
@@ -212,14 +216,14 @@ export function queuePosition(state: GameState, customerId: string): number | nu
   return index === -1 ? null : index;
 }
 
-function queueSpotFor(customer: Customer): { x: number; z: number } {
+function queueSpotFor(customer: Customer): Point {
   return (
     QUEUE_SPOTS[Math.min(customer.queueIndex, QUEUE_SPOTS.length - 1)] ??
     QUEUE_SPOTS[0] ?? { x: -7.6, z: 2.9 }
   );
 }
 
-function currentTarget(customer: Customer): { x: number; z: number } | null {
+function currentTarget(customer: Customer): Point | null {
   switch (customer.phase) {
     case 'entering':
     case 'browsing': {

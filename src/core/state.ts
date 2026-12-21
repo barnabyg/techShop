@@ -1,5 +1,6 @@
 import { CATALOGUE, type Tier } from './catalogue.js';
 import type { Customer } from './customers.js';
+import type { Point } from './layout.js';
 
 export const STARTING_CASH = 250;
 export const STARTING_DAY = 1;
@@ -26,7 +27,7 @@ export const RENT_EVERY_DAYS = 5;
  * share one interactable spot, so only the first one is ever reachable.
  * Adding a product requires adding a position here.
  */
-export const SHELF_POSITIONS: readonly { readonly x: number; readonly z: number }[] = [
+export const SHELF_POSITIONS: readonly Point[] = [
   { x: -8.5, z: -4.5 },
   { x: -5.1, z: -4.5 },
   { x: -1.7, z: -4.5 },
@@ -43,14 +44,14 @@ export const SHELF_POSITIONS: readonly { readonly x: number; readonly z: number 
 /** Distance south of a shelf's centre where a customer (or player) stands. */
 export const SHELF_FRONT_OFFSET = 0.9;
 
-export function shelfPosition(index: number): { readonly x: number; readonly z: number } {
+export function shelfPosition(index: number): Point {
   const position = SHELF_POSITIONS[index];
   if (!position) throw new Error(`No shelf position for index ${String(index)}`);
   return position;
 }
 
 /** The standing spot in front of the shelf at `index`. */
-export function shelfFrontPosition(index: number): { readonly x: number; readonly z: number } {
+export function shelfFrontPosition(index: number): Point {
   const position = shelfPosition(index);
   return { x: position.x, z: position.z + SHELF_FRONT_OFFSET };
 }
