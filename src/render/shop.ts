@@ -99,6 +99,12 @@ const TIER_COLOURS: Record<Tier, number> = {
   4: 0x9b59b6,
 };
 
+/** Width of a gondola bay (and its header, decks and price edges) in metres. */
+const GONDOLA_WIDTH = 2.3;
+/** Canvas widths of the header sign and price-edge textures, in pixels. */
+const HEADER_TEXTURE_WIDTH = 1024;
+const PRICE_EDGE_TEXTURE_WIDTH = 1024;
+
 /**
  * Shelf header: product name on one line, current price and tier on the
  * second. A fresh material/texture per call, so refreshShelves can swap
@@ -107,27 +113,31 @@ const TIER_COLOURS: Record<Tier, number> = {
  */
 function shelfHeaderMaterial(product: Product, price: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
+  canvas.width = HEADER_TEXTURE_WIDTH;
   canvas.height = 160;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
   ctx.fillStyle = '#22262b';
-  ctx.fillRect(0, 0, 1024, 160);
+  ctx.fillRect(0, 0, HEADER_TEXTURE_WIDTH, 160);
   ctx.fillStyle = `#${TIER_COLOURS[product.tier].toString(16).padStart(6, '0')}`;
-  ctx.fillRect(0, 148, 1024, 12);
+  ctx.fillRect(0, 148, HEADER_TEXTURE_WIDTH, 12);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f5f2ea';
   let fontSize = 64;
   ctx.font = `bold ${String(fontSize)}px sans-serif`;
-  while (ctx.measureText(product.name).width > 960 && fontSize > 32) {
+  while (ctx.measureText(product.name).width > HEADER_TEXTURE_WIDTH - 64 && fontSize > 32) {
     fontSize -= 4;
     ctx.font = `bold ${String(fontSize)}px sans-serif`;
   }
-  ctx.fillText(product.name, 512, 58);
+  ctx.fillText(product.name, HEADER_TEXTURE_WIDTH / 2, 58);
   const tierLabel = TIERS.find((entry) => entry.tier === product.tier)?.label ?? '';
   ctx.font = 'bold 42px sans-serif';
-  ctx.fillText(`£${price.toFixed(2)}  ·  Tier ${String(product.tier)} — ${tierLabel}`, 512, 118);
+  ctx.fillText(
+    `£${price.toFixed(2)}  ·  Tier ${String(product.tier)} — ${tierLabel}`,
+    HEADER_TEXTURE_WIDTH / 2,
+    118,
+  );
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
@@ -142,23 +152,23 @@ const SHELF_DECK_DEPTH = 0.56;
 
 /**
  * Price-edge strip (#29): dark rail with a yellow shelf-edge ticket under
- * each facing. The texture spans the 2.3 m strip, so ticket u-positions
+ * each facing. The texture spans the GONDOLA_WIDTH strip, so ticket u-positions
  * follow the facing x-positions from shelfFacings.
  */
 function priceEdgeMaterial(price: number, capacity: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
+  canvas.width = PRICE_EDGE_TEXTURE_WIDTH;
   canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
   ctx.fillStyle = '#1c2024';
-  ctx.fillRect(0, 0, 1024, 32);
+  ctx.fillRect(0, 0, PRICE_EDGE_TEXTURE_WIDTH, 32);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 22px sans-serif';
   const columns = shelfFacings(capacity, capacity).filter((facing) => facing.board === 'upper');
   for (const { x } of columns) {
-    const u = ((x + 1.15) / 2.3) * 1024;
+    const u = ((x + GONDOLA_WIDTH / 2) / GONDOLA_WIDTH) * PRICE_EDGE_TEXTURE_WIDTH;
     ctx.fillStyle = '#ffd43b';
     ctx.fillRect(u - 60, 3, 120, 26);
     ctx.fillStyle = '#1c2024';
@@ -461,16 +471,16 @@ export function buildShop(state: GameState): ShopBuild {
     // Front (shop-floor side) is +z; the spine sits towards -z.
     const spineZ = z - 0.29;
     scene.add(box(2.36, 0.12, 0.66, GONDOLA_FRAME_MAT, x, 0.06, z)); // base plinth
-    scene.add(box(2.3, 0.03, 0.6, GONDOLA_DECK_MAT, x, 0.135, z + 0.02)); // base deck
-    scene.add(box(2.3, 1.7, 0.03, SLATWALL_MAT, x, 0.97, spineZ + 0.025)); // slatwall
+    scene.add(box(GONDOLA_WIDTH, 0.03, 0.6, GONDOLA_DECK_MAT, x, 0.135, z + 0.02)); // base deck
+    scene.add(box(GONDOLA_WIDTH, 1.7, 0.03, SLATWALL_MAT, x, 0.97, spineZ + 0.025)); // slatwall
     // Finished back panel: the face seen from the shopfront window.
-    scene.add(box(2.3, 1.78, 0.03, GONDOLA_BACK_MAT, x, 1.01, spineZ - 0.02));
+    scene.add(box(GONDOLA_WIDTH, 1.78, 0.03, GONDOLA_BACK_MAT, x, 1.01, spineZ - 0.02));
     for (const side of [-1, 1]) {
       // Uprights run up past the spine to carry the header sign.
       scene.add(box(0.06, 2.45, 0.08, GONDOLA_FRAME_MAT, x + side * 1.17, 1.225, spineZ));
     }
     for (const deckY of [SHELF_UPPER_DECK_Y, SHELF_LOWER_DECK_Y]) {
-      scene.add(box(2.3, 0.04, 0.6, GONDOLA_DECK_MAT, x, deckY - 0.02, z + 0.02));
+      scene.add(box(GONDOLA_WIDTH, 0.04, 0.6, GONDOLA_DECK_MAT, x, deckY - 0.02, z + 0.02));
       // Cantilever brackets under each deck end, hooked into the uprights.
       for (const side of [-1, 1]) {
         scene.add(box(0.03, 0.1, 0.56, GONDOLA_FRAME_MAT, x + side * 1.12, deckY - 0.09, z));
@@ -481,8 +491,8 @@ export function buildShop(state: GameState): ShopBuild {
       color: TIER_COLOURS[product.tier],
       roughness: 0.6,
     });
-    scene.add(box(2.3, 0.09, 0.012, stripeMat, x, 1.84, spineZ + 0.046));
-    scene.add(box(2.3, 0.09, 0.012, stripeMat, x, 1.84, spineZ - 0.041));
+    scene.add(box(GONDOLA_WIDTH, 0.09, 0.012, stripeMat, x, 1.84, spineZ + 0.046));
+    scene.add(box(GONDOLA_WIDTH, 0.09, 0.012, stripeMat, x, 1.84, spineZ - 0.041));
     // Products stand in front of the slatwall, front edge flush with the deck.
     const upperGroup = new THREE.Group();
     upperGroup.position.set(x, SHELF_UPPER_DECK_Y, z + 0.035);
@@ -493,7 +503,7 @@ export function buildShop(state: GameState): ShopBuild {
     const statusMat = new THREE.MeshStandardMaterial({ emissive: 0x000000 });
     scene.add(box(1.2, 0.09, 0.06, statusMat, x, 1.98, spineZ)); // stock-level cue
     // Header sign on the uprights, printed on both faces.
-    scene.add(box(2.3, 0.38, 0.03, GONDOLA_FRAME_MAT, x, 2.25, spineZ));
+    scene.add(box(GONDOLA_WIDTH, 0.38, 0.03, GONDOLA_FRAME_MAT, x, 2.25, spineZ));
     const price = sellPrice(state, product.id);
     const headerMaterial = shelfHeaderMaterial(product, price);
     const headers = [1, -1].map((face) => {
@@ -507,7 +517,7 @@ export function buildShop(state: GameState): ShopBuild {
     // Price-edge strips along each deck's front lip, one ticket per facing.
     const edgeMaterial = priceEdgeMaterial(price, slot.capacity);
     const edgeStrips = [SHELF_UPPER_DECK_Y, SHELF_LOWER_DECK_Y].map((deckY) => {
-      const strip = new THREE.Mesh(cachedBoxGeometry(2.3, 0.06, 0.012), edgeMaterial);
+      const strip = new THREE.Mesh(cachedBoxGeometry(GONDOLA_WIDTH, 0.06, 0.012), edgeMaterial);
       strip.position.set(x, deckY - 0.02, z + 0.326);
       scene.add(strip);
       return strip;
