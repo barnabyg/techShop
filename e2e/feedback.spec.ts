@@ -59,6 +59,9 @@ test('mute, walk-out alert and pricing hint reach the player', async ({
   await (
     await debugHandle(page)
   ).evaluate((debug) => {
+    // The walk-out above cost reputation; restore the fresh shop's neutral
+    // 3/5 so the hint text below is exact (the screen freezes the clock).
+    debug.state.reputation = 3;
     debug.teleport(7.3, 1.8);
   });
   await clickIn(page, fakeLock);
