@@ -262,7 +262,7 @@ function showDaySummary(summary: DailySummary): void {
     }),
   );
   daySummaryNode.classList.remove('hidden');
-  document.exitPointerLock();
+  input.releaseLock();
 }
 
 function dismissDaySummary(): void {
@@ -294,7 +294,7 @@ function showGameOver(): void {
     }),
   );
   gameOverNode.classList.remove('hidden');
-  document.exitPointerLock();
+  input.releaseLock();
 }
 
 window.addEventListener('keydown', (event) => {
@@ -314,6 +314,9 @@ const orderScreen = createOrderScreen(orderRoot, {
   onClose: () => {
     input.requestLock();
   },
+  releaseLock: () => {
+    input.releaseLock();
+  },
   toast,
 });
 
@@ -324,6 +327,9 @@ const checkoutScreen = createCheckoutScreen(checkoutRoot, {
   },
   onClose: () => {
     input.requestLock();
+  },
+  releaseLock: () => {
+    input.releaseLock();
   },
   toast,
   onSale: () => {
@@ -415,19 +421,27 @@ function handlePutDown(): void {
   refreshAll();
 }
 
-const input = new PlayerInput(gameCanvas, {
-  onInteract: () => {
-    const target = nearestInteractable();
-    if (target) handleInteract(target);
+const params = new URLSearchParams(window.location.search);
+const e2eMode = params.has('e2e');
+const input = new PlayerInput(
+  gameCanvas,
+  {
+    onInteract: () => {
+      const target = nearestInteractable();
+      if (target) handleInteract(target);
+    },
+    onPutDown: handlePutDown,
+    onLook: () => {
+      sceneDirty = true;
+    },
+    onLockChange: (locked) => {
+      captureNode.classList.toggle('hidden', locked);
+    },
   },
-  onPutDown: handlePutDown,
-  onLook: () => {
-    sceneDirty = true;
-  },
-});
-document.addEventListener('pointerlockchange', () => {
-  captureNode.classList.toggle('hidden', input.locked);
-});
+  // Local e2e runs only (#24): never take the real lock, which clips the
+  // Windows cursor. Honoured only alongside the e2e seam.
+  { fakeLock: e2eMode && params.has('fakelock') },
+);
 gameCanvas.addEventListener('click', () => {
   input.requestLock();
 });
@@ -572,7 +586,7 @@ function tick(): void {
 refreshAll();
 tick();
 
-if (new URLSearchParams(window.location.search).has('e2e')) {
+if (e2eMode) {
   installE2eDebug({
     state,
     teleport(x, z) {
