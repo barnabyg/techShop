@@ -73,6 +73,9 @@ test('full loop: order, carry, restock, serve, day rollover', async ({
   fakeLock,
   shopUrl,
 }) => {
+  // The whole loop runs ~80–100 s on a software-rendered CI runner, so the
+  // 90 s default (right for every other spec) times out at random steps.
+  test.setTimeout(180_000);
   const pressE = async (): Promise<void> => {
     await clickIn(page, fakeLock);
     await page.keyboard.press('e');

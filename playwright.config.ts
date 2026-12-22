@@ -6,8 +6,8 @@ const onCi = Boolean(process.env.CI);
 export default defineConfig<LockOptions>({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
-  // The full loop takes ~80 s on a software-rendered CI runner; a hang
-  // should fail well before burning minutes.
+  // A hang should fail well before burning minutes. The full loop runs
+  // ~80–100 s on a software-rendered CI runner and sets its own 180 s.
   timeout: 90_000,
   expect: { timeout: 30_000 },
   fullyParallel: true,
