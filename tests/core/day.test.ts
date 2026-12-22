@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE, isTierUnlocked, unlockedTiers } from '../../src/core/catalogue.js';
+import {
+  CATALOGUE,
+  isTierUnlocked,
+  latchTierUnlocks,
+  meetsTierThreshold,
+  productById,
+  unlockedTiers,
+} from '../../src/core/catalogue.js';
+import { checkoutCustomer } from '../../src/core/checkout.js';
+import { placeOrder } from '../../src/core/inventory.js';
 import { createSeededRandom, spawnCustomer } from '../../src/core/customers.js';
 import {
   checkBankruptcy,
@@ -154,32 +163,44 @@ describe('rent timing', () => {
 
 describe('tier unlocks', () => {
   it('always unlocks tier 1', () => {
-    expect(isTierUnlocked({ cash: 0, reputation: 0 }, 1)).toBe(true);
+    expect(isTierUnlocked({ unlockedTiers: [] }, 1)).toBe(true);
+    expect(meetsTierThreshold({ cash: 0, reputation: 0 }, 1)).toBe(true);
   });
 
   it('requires both cash and reputation for tier 2', () => {
-    expect(isTierUnlocked({ cash: 499, reputation: 3 }, 2)).toBe(false);
-    expect(isTierUnlocked({ cash: 500, reputation: 2.4 }, 2)).toBe(false);
-    expect(isTierUnlocked({ cash: 500, reputation: 2.5 }, 2)).toBe(true);
+    expect(meetsTierThreshold({ cash: 499, reputation: 3 }, 2)).toBe(false);
+    expect(meetsTierThreshold({ cash: 500, reputation: 2.4 }, 2)).toBe(false);
+    expect(meetsTierThreshold({ cash: 500, reputation: 2.5 }, 2)).toBe(true);
   });
 
   it('requires both cash and reputation for tiers 3 and 4', () => {
-    expect(isTierUnlocked({ cash: 1500, reputation: 3.4 }, 3)).toBe(false);
-    expect(isTierUnlocked({ cash: 1499, reputation: 3.5 }, 3)).toBe(false);
-    expect(isTierUnlocked({ cash: 1500, reputation: 3.5 }, 3)).toBe(true);
-    expect(isTierUnlocked({ cash: 4000, reputation: 4.4 }, 4)).toBe(false);
-    expect(isTierUnlocked({ cash: 3999, reputation: 4.5 }, 4)).toBe(false);
-    expect(isTierUnlocked({ cash: 4000, reputation: 4.5 }, 4)).toBe(true);
+    expect(meetsTierThreshold({ cash: 1500, reputation: 3.4 }, 3)).toBe(false);
+    expect(meetsTierThreshold({ cash: 1499, reputation: 3.5 }, 3)).toBe(false);
+    expect(meetsTierThreshold({ cash: 1500, reputation: 3.5 }, 3)).toBe(true);
+    expect(meetsTierThreshold({ cash: 4000, reputation: 4.4 }, 4)).toBe(false);
+    expect(meetsTierThreshold({ cash: 3999, reputation: 4.5 }, 4)).toBe(false);
+    expect(meetsTierThreshold({ cash: 4000, reputation: 4.5 }, 4)).toBe(true);
   });
 
-  it('unlockedTiers reflects the thresholds from a starting state', () => {
+  it('latches every tier whose threshold is met, in order', () => {
     const state = createInitialState();
     expect(unlockedTiers(state)).toEqual([1]);
     state.cash = 500;
-    expect(unlockedTiers(state)).toEqual([1, 2]);
+    state.reputation = 2.4;
+    expect(latchTierUnlocks(state)).toEqual([]);
+    state.reputation = 2.5;
+    expect(latchTierUnlocks(state)).toEqual([2]);
     state.cash = 1500;
     state.reputation = 3.5;
+    expect(latchTierUnlocks(state)).toEqual([3]);
     expect(unlockedTiers(state)).toEqual([1, 2, 3]);
+  });
+
+  it('only counts latched tiers as unlocked', () => {
+    const state = createInitialState();
+    state.cash = 5000;
+    state.reputation = 5;
+    expect(unlockedTiers(state)).toEqual([1]);
   });
 });
 
@@ -230,5 +251,71 @@ describe('spawnCustomer tier gating', () => {
       const wanted = CATALOGUE.find((product) => product.id === customer.wantedProductId);
       expect(wanted?.tier).toBe(1);
     }
+  });
+});
+
+/** Serve one queued customer through the real checkout (the latch point). */
+function serveOne(state: ReturnType<typeof createInitialState>): void {
+  state.customers.push({
+    id: `customer-${String(state.customers.length + 1)}`,
+    phase: 'queued',
+    wantedProductId: 'headset',
+    basket: [{ productId: 'headset', quantity: 1 }],
+    position: { x: 0, z: 0 },
+    facing: 0,
+    speed: 1,
+    patience: 40,
+    maxPatience: 40,
+    waypoints: [],
+    waypointIndex: 0,
+    pickAttempted: true,
+    queueIndex: 0,
+  });
+  expect(checkoutCustomer(state).ok).toBe(true);
+}
+
+describe('tier unlocks are latched (#25)', () => {
+  it('keeps Tier 2 orderable and in demand after buying a GPU drops cash below £500', () => {
+    const state = createInitialState();
+    state.reputation = 3;
+    state.cash = 480;
+    serveOne(state); // +£48 headset: cash £528 crosses £500
+    expect(isTierUnlocked(state, 2)).toBe(true);
+
+    expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
+    expect(state.cash).toBe(348);
+
+    expect(isTierUnlocked(state, 2)).toBe(true);
+    expect(unlockedTiers(state)).toEqual([1, 2]);
+    const tier2Wanted = Array.from({ length: 50 }, (_, index) => index + 1).some((seed) => {
+      const customer = spawnCustomer(state, createSeededRandom(seed));
+      return productById(customer.wantedProductId).tier === 2;
+    });
+    expect(tier2Wanted).toBe(true);
+  });
+
+  it('latches an unlock reached at checkout', () => {
+    const state = createInitialState();
+    state.reputation = 3;
+    state.cash = 480;
+    serveOne(state);
+    state.cash = 0;
+    expect(isTierUnlocked(state, 2)).toBe(true);
+  });
+
+  it('keeps a tier unlocked when reputation later falls below the threshold', () => {
+    const state = createInitialState();
+    state.cash = 1600;
+    state.reputation = 3.6;
+    serveOne(state);
+    state.reputation = 1;
+    state.cash = 10;
+    expect(unlockedTiers(state)).toEqual([1, 2, 3]);
+  });
+
+  it('does not unlock a tier that was never reached', () => {
+    const state = createInitialState();
+    tickDay(state, DAY_LENGTH_SECONDS);
+    expect(unlockedTiers(state)).toEqual([1]);
   });
 });

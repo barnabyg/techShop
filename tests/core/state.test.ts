@@ -9,7 +9,7 @@ import {
 } from '../../src/core/state.js';
 
 describe('createInitialState', () => {
-  it('starts with £250, Day 1 and neutral reputation', () => {
+  it('starts with £250, Day 1 and a neutral reputation of 3 (#1)', () => {
     const state = createInitialState();
     expect(state.cash).toBe(250);
     expect(state.day).toBe(1);

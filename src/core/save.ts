@@ -1,4 +1,4 @@
-import { CATALOGUE, unlockedTiers, type Tier } from './catalogue.js';
+import { CATALOGUE, TIERS, meetsTierThreshold, type Tier } from './catalogue.js';
 import {
   SHELF_CAPACITY,
   createInitialState,
@@ -91,7 +91,7 @@ export function serializeSave(state: GameState): string {
       productId: crate.productId,
       quantity: crate.quantity,
     })),
-    unlockedTiers: unlockedTiers(state),
+    unlockedTiers: [...state.unlockedTiers],
     dayTimeSeconds: state.dayTimeSeconds,
     dayStartReputation: state.dayStartReputation,
     bankrupt: state.bankrupt,
@@ -104,8 +104,10 @@ export function serializeSave(state: GameState): string {
 /**
  * Rebuild a GameState from a saved string, or return null when the
  * payload is missing, corrupt, the wrong version, or fails validation.
- * Unlocks are re-derived from restored cash/reputation on load; the
- * stored unlockedTiers is only checked to be an array when present.
+ * Latched unlocks (#25) come from the stored unlockedTiers (unknown
+ * values ignored). Version-1 saves from before the latch either lack the
+ * field or stored live unlocks, so as a load-time migration any tier the
+ * restored cash/reputation meets is also treated as earned.
  */
 export function deserializeSave(raw: string | null): GameState | null {
   if (raw === null) return null;
@@ -191,7 +193,15 @@ export function deserializeSave(raw: string | null): GameState | null {
     storage.push({ id: entry.id, productId: entry.productId, quantity: entry.quantity });
   }
 
-  return {
+  const savedTiers: Tier[] = [];
+  if (Array.isArray(parsed.unlockedTiers)) {
+    for (const value of parsed.unlockedTiers) {
+      const known = TIERS.find((entry) => entry.tier === value);
+      if (known && !savedTiers.includes(known.tier)) savedTiers.push(known.tier);
+    }
+  }
+
+  const restored: GameState = {
     cash: parsed.cash,
     day: parsed.day,
     reputation: clampReputation(parsed.reputation),
@@ -205,7 +215,15 @@ export function deserializeSave(raw: string | null): GameState | null {
     dayTimeSeconds: parsed.dayTimeSeconds,
     dayStartReputation: parsed.dayStartReputation,
     bankrupt: parsed.bankrupt,
+    unlockedTiers: [],
   };
+  restored.unlockedTiers = TIERS.filter(
+    (entry) =>
+      entry.tier === 1 ||
+      savedTiers.includes(entry.tier) ||
+      meetsTierThreshold(restored, entry.tier),
+  ).map((entry) => entry.tier);
+  return restored;
 }
 
 export function saveGame(state: GameState, storage: SaveStorage): void {

@@ -1,4 +1,5 @@
 import { basketLines, basketTotal, checkoutCustomer, frontCustomer } from '../core/checkout.js';
+import { itemCount } from '../core/feedback.js';
 import type { GameState } from '../core/state.js';
 
 export interface CheckoutScreenDeps {
@@ -6,7 +7,11 @@ export interface CheckoutScreenDeps {
   /** Called after a successful checkout so the shop/HUD refresh. */
   onStateChanged: () => void;
   onClose: () => void;
+  /** Release the mouse while the screen is open (the input layer owns the lock). */
+  releaseLock: () => void;
   toast: (message: string) => void;
+  /** Called after a successful sale, e.g. to play the till sound (#28). */
+  onSale?: () => void;
 }
 
 export interface CheckoutScreen {
@@ -49,7 +54,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
   function render(): void {
     const front = frontCustomer(deps.state);
     const customerName = header.querySelector('.checkout-customer');
-    if (customerName) customerName.textContent = front ? `Customer: ${front.id}` : '';
+    if (customerName) customerName.textContent = front ? 'Front of the queue' : '';
     body.textContent = '';
     if (!front) {
       body.append(element('p', 'checkout-empty', 'No customer is at the front of the queue.'));
@@ -86,7 +91,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
     render();
     overlay.classList.remove('hidden');
     root.classList.remove('hidden');
-    document.exitPointerLock();
+    deps.releaseLock();
   }
 
   payButton.addEventListener('click', () => {
@@ -96,7 +101,9 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
       render();
       return;
     }
-    deps.toast(`Sale complete: ${money(result.value.total)} from ${result.value.customerId}.`);
+    const units = result.value.units;
+    deps.toast(`Sale complete: ${money(result.value.total)} for ${itemCount(units)}.`);
+    deps.onSale?.();
     deps.onStateChanged();
     close();
   });

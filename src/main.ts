@@ -8,22 +8,21 @@ import {
   stockLevel,
 } from './core/inventory.js';
 import { productById } from './core/catalogue.js';
-import {
-  FIRST_SPAWN_SECONDS,
-  MAX_CUSTOMERS,
-  SPAWN_INTERVAL_MAX_SECONDS,
-  SPAWN_INTERVAL_MIN_SECONDS,
-  queuedCustomers,
-  spawnCustomer,
-  tickCustomers,
-} from './core/customers.js';
+import { createSpawnClock, stepSimulation } from './core/simulation.js';
+import { PLAYER_START, resolvePlayerPosition } from './core/layout.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
-import { applyEmptyShelfDrag, applyPatienceDeparture } from './core/checkout.js';
-import { nextRentDay, rentDueInDays, tickDay, type DailySummary } from './core/day.js';
+import { createChangeGate, hudEntries, queueRows } from './ui/hud.js';
+import type { DailySummary } from './core/day.js';
+import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
+import { departureMessage, outOfStockMissMessage } from './core/feedback.js';
+import { createSfx, createWebAudioContext } from './audio/sfx.js';
+import { installAudioControls } from './audio/controls.js';
+import { installE2eDebug } from './e2eDebug.js';
+import { PlayerInput } from './input.js';
 import './style.css';
 
 /** localStorage can throw on access in private mode; fall back to a fresh game. */
@@ -47,6 +46,9 @@ function loadInitialState(): GameState {
 
 const state: GameState = loadInitialState();
 
+/** Sound effects (#28): silent until the first user gesture. */
+const sfx = createSfx({ storage: safeStorage(), createContext: createWebAudioContext });
+
 function autosave(): void {
   const storage = safeStorage();
   if (!storage) return;
@@ -66,6 +68,8 @@ const checkoutScreenEl = document.getElementById('checkout-screen');
 const queueEl = document.getElementById('queue');
 const daySummaryEl = document.getElementById('day-summary');
 const gameOverEl = document.getElementById('game-over');
+const alertsEl = document.getElementById('alerts');
+const muteEl = document.getElementById('mute');
 if (
   !(canvas instanceof HTMLCanvasElement) ||
   !hud ||
@@ -76,7 +80,9 @@ if (
   !checkoutScreenEl ||
   !queueEl ||
   !daySummaryEl ||
-  !gameOverEl
+  !gameOverEl ||
+  !alertsEl ||
+  !(muteEl instanceof HTMLButtonElement)
 ) {
   throw new Error('Missing required DOM elements');
 }
@@ -90,6 +96,10 @@ const checkoutRoot: HTMLElement = checkoutScreenEl;
 const queueNode: HTMLElement = queueEl;
 const daySummaryNode: HTMLElement = daySummaryEl;
 const gameOverNode: HTMLElement = gameOverEl;
+const alertsNode: HTMLElement = alertsEl;
+const muteButton: HTMLButtonElement = muteEl;
+
+installAudioControls(sfx, muteButton);
 
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -100,9 +110,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(0, 1.6, 2.5);
-let yaw = Math.PI; // face -z, into the shop floor
-let pitch = 0;
+camera.position.set(PLAYER_START.x, 1.6, PLAYER_START.z);
 
 const built = buildShop(state);
 const scene = built.scene;
@@ -154,30 +162,30 @@ function syncCarriedVisual(): void {
   carriedGroup.visible = true;
 }
 
+/**
+ * While the simulation is paused nothing in the scene moves, so frames are
+ * only redrawn when something marks the scene dirty. Software-rendered CI
+ * runners spend seconds per frame on the full shop; skipping identical
+ * frames behind menus keeps the page responsive there (and saves battery).
+ */
+let sceneDirty = true;
+
 function refreshAll(): void {
+  sceneDirty = true;
   built.refreshShelves(state);
   built.refreshStorage(state);
   syncCarriedVisual();
   renderHud();
 }
 
+/** Skip HUD/queue DOM rebuilds on frames where their content is unchanged (#30). */
+const hudChanged = createChangeGate();
+const queueChanged = createChangeGate();
+
 function renderHud(): void {
+  const entries = hudEntries(state);
+  if (!hudChanged(entries)) return;
   hudEl.textContent = '';
-  const rentText =
-    rentDueInDays(state) === 1 ? 'Due tomorrow' : `Due Day ${String(nextRentDay(state))}`;
-  const entries: [string, string][] = [
-    ['Cash', `£${state.cash.toFixed(2)}`],
-    ['Day', String(state.day)],
-    ['Reputation', `${state.reputation.toFixed(1)} / 5`],
-    ['Rent', rentText],
-  ];
-  const carried = carriedCrate(state);
-  if (carried) {
-    entries.push([
-      'Carrying',
-      `${productById(carried.productId).name} x${String(carried.quantity)}`,
-    ]);
-  }
   for (const [label, value] of entries) {
     const item = document.createElement('div');
     const name = document.createElement('span');
@@ -198,6 +206,20 @@ function toast(message: string): void {
   toastTimer = setTimeout(() => {
     toastNode.classList.remove('show');
   }, 2500);
+}
+
+const ALERT_SECONDS = 4;
+const MAX_ALERTS = 3;
+/** Customer departure alerts (#28), kept apart from the action toast. */
+function showAlert(message: string): void {
+  const item = document.createElement('div');
+  item.className = 'alert';
+  item.textContent = message;
+  alertsNode.append(item);
+  while (alertsNode.children.length > MAX_ALERTS) alertsNode.firstElementChild?.remove();
+  setTimeout(() => {
+    item.remove();
+  }, ALERT_SECONDS * 1000);
 }
 
 let summaryOpen = false;
@@ -240,7 +262,7 @@ function showDaySummary(summary: DailySummary): void {
     }),
   );
   daySummaryNode.classList.remove('hidden');
-  document.exitPointerLock();
+  input.releaseLock();
 }
 
 function dismissDaySummary(): void {
@@ -251,7 +273,7 @@ function dismissDaySummary(): void {
     showGameOver();
     return;
   }
-  void gameCanvas.requestPointerLock();
+  input.requestLock();
 }
 
 function showGameOver(): void {
@@ -268,11 +290,11 @@ function showGameOver(): void {
     overlayButton('Continue viewing (Esc)', () => {
       gameOverOpen = false;
       gameOverNode.classList.add('hidden');
-      void gameCanvas.requestPointerLock();
+      input.requestLock();
     }),
   );
   gameOverNode.classList.remove('hidden');
-  document.exitPointerLock();
+  input.releaseLock();
 }
 
 window.addEventListener('keydown', (event) => {
@@ -280,7 +302,7 @@ window.addEventListener('keydown', (event) => {
   else if (event.code === 'Escape' && gameOverOpen) {
     gameOverOpen = false;
     gameOverNode.classList.add('hidden');
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
   }
 });
 
@@ -290,7 +312,10 @@ const orderScreen = createOrderScreen(orderRoot, {
     refreshAll();
   },
   onClose: () => {
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
+  },
+  releaseLock: () => {
+    input.releaseLock();
   },
   toast,
 });
@@ -301,9 +326,15 @@ const checkoutScreen = createCheckoutScreen(checkoutRoot, {
     refreshAll();
   },
   onClose: () => {
-    void gameCanvas.requestPointerLock();
+    input.requestLock();
+  },
+  releaseLock: () => {
+    input.releaseLock();
   },
   toast,
+  onSale: () => {
+    sfx.play('sale');
+  },
 });
 
 function nearestInteractable(): Interactable | null {
@@ -347,6 +378,7 @@ function handleInteract(target: Interactable): void {
         );
         break;
       }
+      sfx.play('restock');
       toast(
         result.value.remainingInCrate > 0
           ? `Restocked ${String(result.value.moved)} ${productById(crate.productId).name}(s); ${String(result.value.remainingInCrate)} left in the crate.`
@@ -365,6 +397,7 @@ function handleInteract(target: Interactable): void {
         toast(result.reason);
         break;
       }
+      sfx.play('pickUp');
       const crate = carriedCrate(state);
       toast(
         crate
@@ -383,69 +416,70 @@ function handlePutDown(): void {
     toast(result.reason);
     return;
   }
+  sfx.play('putDown');
   toast(`Put down ${productById(result.value.productId).name} x${String(result.value.quantity)}.`);
   refreshAll();
 }
 
-const keys = new Set<string>();
-window.addEventListener('keydown', (event) => {
-  keys.add(event.code);
-  if (document.pointerLockElement !== gameCanvas) return;
-  if (event.code === 'KeyE') {
-    const target = nearestInteractable();
-    if (target) handleInteract(target);
-  } else if (event.code === 'KeyQ') {
-    handlePutDown();
-  }
-});
-window.addEventListener('keyup', (event) => keys.delete(event.code));
-document.addEventListener('mousemove', (event) => {
-  if (document.pointerLockElement !== gameCanvas) return;
-  yaw -= event.movementX * 0.0022;
-  pitch = Math.max(-1.4, Math.min(1.4, pitch - event.movementY * 0.0022));
-});
-document.addEventListener('pointerlockchange', () => {
-  captureNode.classList.toggle('hidden', document.pointerLockElement === gameCanvas);
-});
+const params = new URLSearchParams(window.location.search);
+const e2eMode = params.has('e2e');
+const input = new PlayerInput(
+  gameCanvas,
+  {
+    onInteract: () => {
+      const target = nearestInteractable();
+      if (target) handleInteract(target);
+    },
+    onPutDown: handlePutDown,
+    onLook: () => {
+      sceneDirty = true;
+    },
+    onLockChange: (locked) => {
+      captureNode.classList.toggle('hidden', locked);
+    },
+  },
+  // Local e2e runs only (#24): never take the real lock, which clips the
+  // Windows cursor. Honoured only alongside the e2e seam.
+  { fakeLock: e2eMode && params.has('fakelock') },
+);
 gameCanvas.addEventListener('click', () => {
-  if (document.pointerLockElement !== gameCanvas) {
-    void gameCanvas.requestPointerLock();
-  }
+  input.requestLock();
 });
 captureNode.addEventListener('click', () => {
-  if (document.pointerLockElement !== gameCanvas) {
-    void gameCanvas.requestPointerLock();
-  }
+  input.requestLock();
 });
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  sceneDirty = true;
 });
 
 const customerRenderer = new CustomerRenderer(scene);
-let spawnTimer = 0;
-let nextSpawnIn = FIRST_SPAWN_SECONDS;
+const spawnClock = createSpawnClock();
 const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
 function renderQueue(): void {
-  const queued = queuedCustomers(state);
+  const rows = queueRows(state);
+  if (!queueChanged(rows)) return;
   queueNode.textContent = '';
-  queueNode.classList.toggle('hidden', queued.length === 0);
-  if (queued.length === 0) return;
+  queueNode.classList.toggle('hidden', rows.length === 0);
+  if (rows.length === 0) return;
   const heading = document.createElement('div');
   heading.className = 'queue-heading';
   heading.textContent = 'Till queue';
   queueNode.append(heading);
-  queued.forEach((customer, index) => {
+  for (const { low, text } of rows) {
     const row = document.createElement('div');
-    if (customer.patience < 10) row.className = 'queue-low';
-    const seconds = Math.ceil(customer.patience);
-    row.textContent = `${String(index + 1)}. ${customer.id} — ${String(seconds)}s`;
+    if (low) row.className = 'queue-low';
+    row.textContent = text;
     queueNode.append(row);
-  });
+  }
 }
+
+const STRIDE_METRES = 0.75;
+let strideDistance = 0;
 
 const clock = new THREE.Clock();
 /**
@@ -456,78 +490,86 @@ const clock = new THREE.Clock();
  * the e2e suite's wall-clock queue wait.
  */
 const MAX_FRAME_DELTA_SECONDS = 0.25;
-function tick(): void {
-  requestAnimationFrame(tick);
-  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
-  for (const dayEvent of tickDay(state, delta)) {
-    if (dayEvent.type === 'dayComplete') {
-      showDaySummary(dayEvent.summary);
-      autosave();
-    } else {
-      toast(`Rent charged: £${dayEvent.amount.toFixed(2)} on Day ${String(dayEvent.day)}.`);
+/**
+ * Advance the headless simulation one frame (skipped while paused, #25)
+ * and turn its events into UI and sound. The rules live in core.
+ */
+function simulate(delta: number): void {
+  let picked = false;
+  for (const event of stepSimulation(state, spawnClock, delta, Math.random)) {
+    switch (event.type) {
+      case 'dayComplete':
+        showDaySummary(event.summary);
+        autosave();
+        break;
+      case 'rentCharged':
+        toast(`Rent charged: £${event.amount.toFixed(2)} on Day ${String(event.day)}.`);
+        break;
+      case 'left':
+        showAlert(departureMessage(event));
+        sfx.play('walkOut');
+        break;
+      case 'missed':
+        if (event.reason === 'out-of-stock') showAlert(outOfStockMissMessage(event.productId));
+        break;
+      case 'picked':
+        picked = true;
+        break;
+      case 'queued':
+        break;
     }
   }
-  if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
+  if (picked) built.refreshShelves(state);
   autosaveTimer += delta;
   if (autosaveTimer >= AUTOSAVE_INTERVAL_SECONDS) {
     autosaveTimer = 0;
     autosave();
   }
-  spawnTimer += delta;
-  if (spawnTimer >= nextSpawnIn) {
-    spawnTimer = 0;
-    nextSpawnIn =
-      SPAWN_INTERVAL_MIN_SECONDS +
-      Math.random() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-    if (!state.bankrupt && state.customers.length < MAX_CUSTOMERS) {
-      spawnCustomer(state, Math.random);
-    }
-  }
-  const customerEvents = tickCustomers(state, delta, Math.random);
-  for (const event of customerEvents) {
-    if (event.type === 'left' && event.reason === 'patience') {
-      applyPatienceDeparture(state, event.customerId);
-    }
-  }
-  if (customerEvents.some((event) => event.type === 'picked')) built.refreshShelves(state);
-  applyEmptyShelfDrag(state, delta);
+}
+
+function simulationPaused(): boolean {
+  return isSimulationPaused({
+    pointerLocked: input.locked,
+    orderScreenOpen: orderScreen.isOpen,
+    checkoutScreenOpen: checkoutScreen.isOpen,
+    daySummaryOpen: summaryOpen,
+  });
+}
+
+function tick(): void {
+  requestAnimationFrame(tick);
+  // Always read the clock so resuming after a pause does not jump ahead.
+  const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA_SECONDS);
+  const paused = simulationPaused();
+  if (!paused) simulate(delta);
+  if (state.bankrupt && !summaryOpen && !gameOverShown) showGameOver();
   renderQueue();
   customerRenderer.update(state);
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2;
-  const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const speed = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') ? 6 : 3.2;
+  const forward = new THREE.Vector3(-Math.sin(input.yaw), 0, -Math.cos(input.yaw));
   const right = new THREE.Vector3(-forward.z, 0, forward.x);
   const move = new THREE.Vector3();
-  if (keys.has('KeyW')) move.add(forward);
-  if (keys.has('KeyS')) move.sub(forward);
-  if (keys.has('KeyD')) move.add(right);
-  if (keys.has('KeyA')) move.sub(right);
+  if (input.keys.has('KeyW')) move.add(forward);
+  if (input.keys.has('KeyS')) move.sub(forward);
+  if (input.keys.has('KeyD')) move.add(right);
+  if (input.keys.has('KeyA')) move.sub(right);
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * delta);
+    const before = { x: camera.position.x, z: camera.position.z };
     camera.position.add(move);
-    camera.position.x = Math.max(-9.6, Math.min(9.6, camera.position.x));
-    camera.position.z = Math.max(-6.6, Math.min(6.6, camera.position.z));
-    for (const box of built.colliders) {
-      const inside =
-        camera.position.x > box.minX - 0.35 &&
-        camera.position.x < box.maxX + 0.35 &&
-        camera.position.z > box.minZ - 0.35 &&
-        camera.position.z < box.maxZ + 0.35;
-      if (!inside) continue;
-      const push = Math.min(
-        camera.position.x - (box.minX - 0.35),
-        box.maxX + 0.35 - camera.position.x,
-        camera.position.z - (box.minZ - 0.35),
-        box.maxZ + 0.35 - camera.position.z,
-      );
-      // Push out along the smallest penetration.
-      if (push === camera.position.x - (box.minX - 0.35)) camera.position.x = box.minX - 0.35;
-      else if (push === box.maxX + 0.35 - camera.position.x) camera.position.x = box.maxX + 0.35;
-      else if (push === camera.position.z - (box.minZ - 0.35)) camera.position.z = box.minZ - 0.35;
-      else camera.position.z = box.maxZ + 0.35;
+    const resolved = resolvePlayerPosition({ x: camera.position.x, z: camera.position.z });
+    camera.position.x = resolved.x;
+    camera.position.z = resolved.z;
+    sceneDirty = true;
+    // One footstep per stride actually walked (not while pushing a wall).
+    strideDistance += Math.hypot(resolved.x - before.x, resolved.z - before.z);
+    if (strideDistance >= STRIDE_METRES) {
+      strideDistance = 0;
+      sfx.play('footstep');
     }
   }
-  camera.rotation.set(pitch, yaw, 0, 'YXZ');
-  const target = document.pointerLockElement === gameCanvas ? nearestInteractable() : null;
+  camera.rotation.set(input.pitch, input.yaw, 0, 'YXZ');
+  const target = input.locked ? nearestInteractable() : null;
   const carrying = carriedCrate(state) !== null;
   promptNode.textContent = target
     ? `Press E — ${target.label}${carrying ? ' • Press Q — Put crate down' : ''}`
@@ -536,61 +578,31 @@ function tick(): void {
       : '';
   promptNode.classList.toggle('hidden', promptNode.textContent === '');
   renderHud();
+  if (paused && !sceneDirty) return;
+  sceneDirty = false;
   renderer.render(scene, camera);
 }
 
 refreshAll();
 tick();
 
-/**
- * E2E seam: only installed when the page is loaded with `?e2e=1` (the
- * Playwright suite). Exposes live state and a teleport for the player so
- * tests can reach interactables deterministically; all actions still go
- * through the real keyboard, pointer-lock and DOM paths.
- */
-interface TechShopDebug {
-  readonly state: GameState;
-  teleport(x: number, z: number): void;
-  readonly pointerLocked: boolean;
-  /** Renderer statistics (#15 leak check): geometries/textures/calls. */
-  readonly rendererInfo: {
-    readonly calls: number;
-    readonly triangles: number;
-    readonly geometries: number;
-    readonly textures: number;
-  };
-  /** Re-run shelf + storage refreshes against current state (e2e only). */
-  refresh(): void;
-}
-
-declare global {
-  interface Window {
-    __techshop?: TechShopDebug;
-  }
-}
-
-if (new URLSearchParams(window.location.search).has('e2e')) {
-  window.__techshop = {
+if (e2eMode) {
+  installE2eDebug({
     state,
-    teleport(x: number, z: number): void {
-      keys.clear();
+    teleport(x, z) {
+      input.reset();
       camera.position.set(x, 1.6, z);
-      yaw = Math.PI;
-      pitch = 0;
+      sceneDirty = true;
     },
-    get pointerLocked(): boolean {
-      return document.pointerLockElement === gameCanvas;
-    },
-    get rendererInfo() {
-      return {
-        calls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
-        geometries: renderer.info.memory.geometries,
-        textures: renderer.info.memory.textures,
-      };
-    },
-    refresh(): void {
-      refreshAll();
-    },
-  };
+    pointerLocked: () => input.locked,
+    rendererInfo: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    }),
+    refresh: refreshAll,
+    paused: simulationPaused,
+    simulate,
+  });
 }

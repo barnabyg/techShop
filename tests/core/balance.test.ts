@@ -1,57 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import {
-  applyEmptyShelfDrag,
-  applyPatienceDeparture,
-  checkoutCustomer,
-} from '../../src/core/checkout.js';
+import { applyPatienceDeparture, checkoutCustomer } from '../../src/core/checkout.js';
 import { CATALOGUE } from '../../src/core/catalogue.js';
 import {
-  FIRST_SPAWN_SECONDS,
-  MAX_CUSTOMERS,
-  SPAWN_INTERVAL_MAX_SECONDS,
-  SPAWN_INTERVAL_MIN_SECONDS,
   createSeededRandom,
   queuedCustomers,
   spawnCustomer,
   tickCustomers,
 } from '../../src/core/customers.js';
 import { tickDay } from '../../src/core/day.js';
+import { createSpawnClock, stepSimulation } from '../../src/core/simulation.js';
 import { placeOrder, pickUpCrate, placeCrateAtShelf } from '../../src/core/inventory.js';
-import {
-  DAY_LENGTH_SECONDS,
-  RENT_AMOUNT,
-  RENT_EVERY_DAYS,
-  createInitialState,
-} from '../../src/core/state.js';
+import { DAY_LENGTH_SECONDS, RENT_EVERY_DAYS, createInitialState } from '../../src/core/state.js';
+import { cautious, simulateDays } from '../support/balanceSim.js';
 
 /**
  * Balance tuning (#8): cautious play (buying Tier-1 stock for real and
  * serving promptly) should turn a profit on day one, while rent still
- * costs a visible £25/day average. Spawns are sparser and patience
- * tighter than the original tuning so queues build up and rapid
- * expansion risks cash and reputation.
+ * costs a visible £60/day average (£300 every five days). The rapid
+ * expansion comparison lives in balance-expansion.test.ts so the two
+ * multi-day sweeps run on separate workers.
  */
-
-describe('spawn tuning', () => {
-  it('spaces spawns out with the first arrival quick', () => {
-    expect(FIRST_SPAWN_SECONDS).toBeLessThan(SPAWN_INTERVAL_MIN_SECONDS);
-    expect(SPAWN_INTERVAL_MIN_SECONDS).toBeLessThan(SPAWN_INTERVAL_MAX_SECONDS);
-    expect(SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS).toBeLessThanOrEqual(10);
-  });
-
-  it('gives customers a tighter patience window', () => {
-    for (let seed = 1; seed <= 200; seed++) {
-      const customer = spawnCustomer(createInitialState(), createSeededRandom(seed), 'mouse');
-      expect(customer.patience).toBeGreaterThanOrEqual(25);
-      expect(customer.patience).toBeLessThan(50);
-      expect(customer.maxPatience).toBe(customer.patience);
-    }
-  });
-
-  it('prices rent at a visible daily average', () => {
-    expect(RENT_AMOUNT / RENT_EVERY_DAYS).toBe(25);
-  });
-});
 
 /** Buy `quantity` of every Tier-1 product through the real order path and
  * carry each crate onto its shelf, so stock costs wholesale cash. */
@@ -76,38 +44,34 @@ function simulateStockedDay(
   stockPerShelf: number,
 ): {
   served: number;
+  /** Units sold at the till; baskets can hold several items (#28). */
+  servedUnits: number;
   cashBeforeRollover: number;
   summarySalesUnits: number;
 } {
   const state = createInitialState();
   stockTier1Shelves(state, stockPerShelf);
   const rng = createSeededRandom(seed);
-  let spawnTimer = 0;
-  let nextSpawnIn = FIRST_SPAWN_SECONDS;
+  const clock = createSpawnClock();
   let served = 0;
+  let servedUnits = 0;
   let summarySalesUnits = -1;
-  for (let elapsed = 0; elapsed < DAY_LENGTH_SECONDS; elapsed += 0.5) {
-    for (const event of tickDay(state, 0.5)) {
+  let cashBeforeRollover = state.cash;
+  for (let elapsed = 0; elapsed <= DAY_LENGTH_SECONDS; elapsed += 0.5) {
+    cashBeforeRollover = state.cash;
+    for (const event of stepSimulation(state, clock, 0.5, rng)) {
       if (event.type === 'dayComplete') summarySalesUnits = event.summary.salesUnits;
     }
-    spawnTimer += 0.5;
-    if (spawnTimer >= nextSpawnIn) {
-      spawnTimer = 0;
-      nextSpawnIn =
-        SPAWN_INTERVAL_MIN_SECONDS +
-        rng() * (SPAWN_INTERVAL_MAX_SECONDS - SPAWN_INTERVAL_MIN_SECONDS);
-      if (state.customers.length < MAX_CUSTOMERS) spawnCustomer(state, rng);
-    }
-    tickCustomers(state, 0.5, rng);
+    if (summarySalesUnits >= 0) break;
     while (queuedCustomers(state).length > 0) {
       // Serve the front customer immediately, as a prompt player would.
       const result = checkoutCustomer(state);
       if (!result.ok) break;
       served += 1;
+      servedUnits += result.value.units;
     }
-    applyEmptyShelfDrag(state, 0.5);
   }
-  return { served, cashBeforeRollover: state.cash, summarySalesUnits };
+  return { served, servedUnits, cashBeforeRollover, summarySalesUnits };
 }
 
 describe('simulated stocked day', () => {
@@ -115,7 +79,7 @@ describe('simulated stocked day', () => {
     for (const seed of [1, 2, 42]) {
       const result = simulateStockedDay(seed, 2);
       expect(result.served).toBeGreaterThanOrEqual(3);
-      expect(result.summarySalesUnits).toBe(result.served);
+      expect(result.summarySalesUnits).toBe(result.servedUnits);
       expect(result.cashBeforeRollover).toBeGreaterThan(250);
     }
   });
@@ -125,15 +89,15 @@ describe('rapid expansion risk', () => {
   it('spending into an expensive order leaves rent unpaid and bankrupt', () => {
     const state = createInitialState();
     state.cash = 300;
-    state.reputation = 3; // Tier 2 unlocked (£500 cash is the UI gate; core order is cash-only)
+    // placeOrder only checks cash; tier gating is the ordering screen's job.
     expect(placeOrder(state, [{ productId: 'gpu', quantity: 1 }]).ok).toBe(true);
-    expect(state.cash).toBe(120); // £180 graphics card, below the £125 rent
+    expect(state.cash).toBe(120); // £180 graphics card, below the £300 rent
     // Five quiet days: no sales, rent lands on the rollover into day 6.
     for (let i = 0; i < RENT_EVERY_DAYS * DAY_LENGTH_SECONDS; i += 1) {
       tickDay(state, 1);
     }
     expect(state.day).toBe(6);
-    expect(state.cash).toBe(-5);
+    expect(state.cash).toBe(-180);
     expect(state.bankrupt).toBe(true);
   });
 
@@ -146,6 +110,33 @@ describe('rapid expansion risk', () => {
     expect(events).toContainEqual({ type: 'left', customerId: customer.id, reason: 'patience' });
     const reputationBefore = state.reputation;
     applyPatienceDeparture(state, customer.id);
-    expect(state.reputation).toBeCloseTo(reputationBefore - 0.2, 5);
+    expect(state.reputation).toBeCloseTo(reputationBefore - 0.1, 5);
+  });
+});
+
+/** Few seeds keep the suite fast; each ten-day run costs ~0.05 s. */
+const BALANCE_SEEDS = [1, 2, 3, 4, 5, 6];
+
+describe('ten-day strategies (#27)', () => {
+  it('cautious play stays solvent, reaches Tier 2 within days and earns reputation slowly', () => {
+    for (const seed of BALANCE_SEEDS) {
+      const records = simulateDays(seed, 10, cautious);
+      expect(records, `seed ${String(seed)}`).toHaveLength(10);
+      expect(records.every((record) => !record.bankrupt && record.cash >= 0)).toBe(true);
+      // The neutral start (3) already meets Tier 2's 2.5: cash gates it.
+      const tier2Day = records.find((record) => record.tiers.includes(2))?.day;
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeGreaterThanOrEqual(2);
+      expect(tier2Day, `seed ${String(seed)} Tier-2 day`).toBeLessThanOrEqual(4);
+      // Tier 3 (3.5) takes days of good service, Tier 4 (4.5) about a week.
+      const tier3Day = records.find((record) => record.tiers.includes(3))?.day;
+      expect(tier3Day, `seed ${String(seed)} Tier-3 day`).toBeGreaterThanOrEqual(3);
+      // Peak reputation at any moment of days 1-4, i.e. before day 5 begins.
+      for (const record of records.slice(0, 4)) {
+        expect(
+          record.peakReputation,
+          `seed ${String(seed)} day ${String(record.day)}`,
+        ).toBeLessThan(4.5);
+      }
+    }
   });
 });

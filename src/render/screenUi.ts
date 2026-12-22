@@ -10,10 +10,9 @@ import * as THREE from 'three';
  * seed, so the same call always produces the same plausible UI: window
  * chrome, bars, content blocks and a dock / navigation bar.
  *
- * Each call draws a fresh CanvasTexture. That matches how buildProduct
- * creates fresh geometry per instance and how disposeGroupContents
- * disposes non-shared materials and their maps on shelf refresh, so no
- * cached texture can be disposed out from under another instance.
+ * Each call draws a fresh CanvasTexture. Product models call it once per
+ * shape template (products.ts), and their clones share the result; the
+ * template is marked shared so shelf refreshes never dispose it.
  */
 
 export type ScreenUiOrientation = 'landscape' | 'portrait';

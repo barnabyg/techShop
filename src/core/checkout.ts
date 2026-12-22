@@ -1,16 +1,30 @@
-import { productById } from './catalogue.js';
+import { isTierUnlocked, latchTierUnlocks, productById, sellPrice } from './catalogue.js';
 import { queuedCustomers, type BasketItem, type Customer } from './customers.js';
 import type { GameState } from './state.js';
 import type { Result } from './inventory.js';
 
 export const MIN_REPUTATION = 0;
 export const MAX_REPUTATION = 5;
-/** Serving with at least half the patience remaining earns the larger gain. */
-export const CHECKOUT_REP_PROMPT = 0.2;
-export const CHECKOUT_REP_STANDARD = 0.1;
-export const PATIENCE_TIMEOUT_REP_PENALTY = -0.2;
-/** Reputation lost per second while any shelf is empty. */
-export const EMPTY_SHELF_DRAG_PER_SECOND = 0.002;
+/**
+ * Balance tuning (#27, retuned in #24). Reputation is earned over days,
+ * not minutes: the old +0.2 per prompt checkout pinned it near 5 from day
+ * 1, so tier reputation thresholds never bound. About 30-40 prompt
+ * checkouts a day earn roughly +0.2/day, so a cautious shop starting at
+ * the neutral 3 reaches Tier 3 (3.5) around day 4 and Tier 4 (4.5) around
+ * day 8-10. Penalties stay several checkouts' worth each, so lost
+ * customers and empty shelves still cost reputation meaningfully.
+ *
+ * Serving with at least half the patience remaining earns the larger gain.
+ */
+export const CHECKOUT_REP_PROMPT = 0.006;
+export const CHECKOUT_REP_STANDARD = 0.003;
+/** A queued customer walking out costs about seventeen prompt checkouts. */
+export const PATIENCE_TIMEOUT_REP_PENALTY = -0.1;
+/** A customer finding their wanted shelf empty costs about eight prompt checkouts. */
+export const OUT_OF_STOCK_REP_PENALTY = -0.05;
+/** Reputation lost per second while any shelf of an unlocked tier is
+ * empty: 0.3 per full day, more than a day's worth of prompt service. */
+export const EMPTY_SHELF_DRAG_PER_SECOND = 0.0005;
 
 export interface BasketLine {
   readonly productId: string;
@@ -32,13 +46,9 @@ export function clampReputation(value: number): number {
   return Math.max(MIN_REPUTATION, Math.min(MAX_REPUTATION, value));
 }
 
-function unitPrice(state: GameState, productId: string): number {
-  return state.prices[productId] ?? productById(productId).defaultSellPrice;
-}
-
 export function basketLines(state: GameState, customer: Customer): BasketLine[] {
   return customer.basket.map((item: BasketItem) => {
-    const price = unitPrice(state, item.productId);
+    const price = sellPrice(state, item.productId);
     return {
       productId: item.productId,
       name: productById(item.productId).name,
@@ -76,6 +86,7 @@ export function checkoutCustomer(state: GameState, customerId?: string): Result<
   state.salesTodayUnits += units;
   state.reputation = clampReputation(state.reputation + reputationDelta);
   state.customers = state.customers.filter((customer) => customer.id !== front.id);
+  latchTierUnlocks(state);
   return {
     ok: true,
     value: {
@@ -100,10 +111,29 @@ export function applyPatienceDeparture(state: GameState, customerId: string): nu
   return PATIENCE_TIMEOUT_REP_PENALTY;
 }
 
-/** Decay reputation while any shelf is empty. Returns the delta applied. */
+/**
+ * Apply the reputation penalty when a customer reaches their wanted shelf
+ * and finds it empty (#27): running out of stock is a service failure,
+ * not just lost revenue, whether they walk out or queue with other items
+ * (#24). Call once per out-of-stock `left` or `missed` event.
+ */
+export function applyOutOfStockPenalty(state: GameState): number {
+  state.reputation = clampReputation(state.reputation + OUT_OF_STOCK_REP_PENALTY);
+  return OUT_OF_STOCK_REP_PENALTY;
+}
+
+/**
+ * Decay reputation while any shelf the player can stock is empty. Shelves
+ * of locked tiers are ignored (#25): the player cannot fill them, so they
+ * must not penalise a shop whose stockable shelves are all full.
+ * Returns the delta applied.
+ */
 export function applyEmptyShelfDrag(state: GameState, dt: number): number {
   if (dt <= 0) return 0;
-  if (!state.shelves.some((slot) => slot.stock <= 0)) return 0;
+  const emptyStockable = state.shelves.some(
+    (slot) => slot.stock <= 0 && isTierUnlocked(state, productById(slot.productId).tier),
+  );
+  if (!emptyStockable) return 0;
   const delta = -EMPTY_SHELF_DRAG_PER_SECOND * dt;
   state.reputation = clampReputation(state.reputation + delta);
   return delta;

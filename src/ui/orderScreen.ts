@@ -1,4 +1,9 @@
-import { CATALOGUE, TIERS, isTierUnlocked, type Product } from '../core/catalogue.js';
+import { CATALOGUE, TIERS, isTierUnlocked, sellPrice, type Product } from '../core/catalogue.js';
+import {
+  PRICE_DEMAND_EXPLANATION,
+  expectedDemandFactor,
+  priceDemandHint,
+} from '../core/feedback.js';
 import { placeOrder, setSellPrice } from '../core/inventory.js';
 import type { GameState } from '../core/state.js';
 
@@ -7,6 +12,8 @@ export interface OrderScreenDeps {
   /** Called after any state change (price or order) so the shop/HUD refresh. */
   onStateChanged: () => void;
   onClose: () => void;
+  /** Release the mouse while the screen is open (the input layer owns the lock). */
+  releaseLock: () => void;
   toast: (message: string) => void;
 }
 
@@ -43,7 +50,9 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
   const overlay = element('div', 'order-screen');
   const header = element('div', 'order-header');
   header.append(element('h2', undefined, 'Shop computer — ordering'), closeButton);
-  overlay.append(header, cashEl, messageEl, body);
+  // Pricing guidance (#28): say how price affects demand before players tune it.
+  const pricingHint = element('p', 'order-pricing-hint', PRICE_DEMAND_EXPLANATION);
+  overlay.append(header, cashEl, pricingHint, messageEl, body);
   root.append(overlay);
 
   function setMessage(text: string, kind: 'info' | 'error' | 'success'): void {
@@ -58,6 +67,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     row.append(element('span', 'order-cost', `Wholesale ${money(product.wholesaleCost)}`));
     row.append(element('span', 'order-default', `Default ${money(product.defaultSellPrice)}`));
     const marginEl = element('span', 'order-margin');
+    const demandEl = element('span', 'order-demand');
     const priceInput = element('input');
     priceInput.type = 'number';
     priceInput.min = '0.01';
@@ -78,9 +88,11 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     orderButton.disabled = locked;
 
     function syncPriceAndMargin(): void {
-      const current = deps.state.prices[product.id] ?? product.defaultSellPrice;
+      const current = sellPrice(deps.state, product.id);
       priceInput.value = String(current);
       marginEl.textContent = `Margin ${money(current - product.wholesaleCost)}`;
+      demandEl.textContent = priceDemandHint(deps.state, product.id);
+      demandEl.dataset.reduced = String(expectedDemandFactor(deps.state, product.id) < 1);
     }
 
     priceInput.addEventListener('change', () => {
@@ -129,7 +141,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     priceLabel.append(priceInput);
     const qtyLabel = element('label', 'order-field', 'Qty');
     qtyLabel.append(qtyInput);
-    row.append(marginEl, priceLabel, qtyLabel, orderButton);
+    row.append(marginEl, priceLabel, demandEl, qtyLabel, orderButton);
     return row;
   }
 
@@ -182,7 +194,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     refresh();
     overlay.classList.remove('hidden');
     root.classList.remove('hidden');
-    document.exitPointerLock();
+    deps.releaseLock();
   }
 
   refresh();
