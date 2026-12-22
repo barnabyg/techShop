@@ -12,6 +12,8 @@ export interface OrderScreenDeps {
   /** Called after any state change (price or order) so the shop/HUD refresh. */
   onStateChanged: () => void;
   onClose: () => void;
+  /** Release the mouse while the screen is open (the input layer owns the lock). */
+  releaseLock: () => void;
   toast: (message: string) => void;
 }
 
@@ -192,7 +194,7 @@ export function createOrderScreen(root: HTMLElement, deps: OrderScreenDeps): Ord
     refresh();
     overlay.classList.remove('hidden');
     root.classList.remove('hidden');
-    document.exitPointerLock();
+    deps.releaseLock();
   }
 
   refresh();

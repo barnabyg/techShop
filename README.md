@@ -18,12 +18,15 @@ Then open the URL Vite prints (default <http://localhost:5173/>). Click the shop
 ## Verify
 
 ```powershell
+cd C:\docs\git\techShop
 npm.cmd install
 npx.cmd playwright install chromium
-npm.cmd run verify
+npm.cmd run verify:local
 ```
 
-Runs formatting check, lint, type checking, the headless Vitest suite, a production build, and the Playwright end-to-end tests (`e2e/*.spec.ts`) against the built app. CI runs the same command (installing Chromium first). The browser install is a one-time step per machine.
+Runs the formatting check, lint, type checking, the headless Vitest suite, a production build and the Playwright end-to-end tests against the built app, all with a **fake pointer lock** (`?e2e=1&fakelock=1`). The game never takes the real lock in this mode. On Windows the real lock clips your actual mouse cursor, so this is the command to run locally. To run only the browser tests, use `npm.cmd run test:e2e:local`. The browser install is a one-time step per machine.
+
+CI runs `npm run verify`, which runs the full-loop test (`e2e/full-loop.spec.ts`) with the **real** pointer lock on Linux, plus the fake-lock specs. Real-lock tests refuse to start on Windows. See [ADR 0001](docs/adr/0001-headless-resource-budget-tests.md) for how the test suites are split.
 
 ## Status
 

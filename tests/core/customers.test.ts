@@ -12,7 +12,13 @@ import {
   type CustomerEvent,
   type RandomSource,
 } from '../../src/core/customers.js';
-import { createInitialState, shelfFrontPosition, type GameState } from '../../src/core/state.js';
+import {
+  DAY_LENGTH_SECONDS,
+  createInitialState,
+  shelfFrontPosition,
+  type GameState,
+} from '../../src/core/state.js';
+import { createSpawnClock, stepSimulation } from '../../src/core/simulation.js';
 import { CATALOGUE } from '../../src/core/catalogue.js';
 import { checkoutCustomer } from '../../src/core/checkout.js';
 import {
@@ -252,9 +258,10 @@ describe('customer pathing over a simulated day', () => {
   }
 
   /**
-   * One 600 s day at 20 ticks/s, spawning like the game loop and serving
-   * the queue at random moments so some customers leave on patience.
-   * Records every customer's position after each tick.
+   * One 600 s day at 20 ticks/s through the game's own frame step
+   * (stepSimulation: spawns, movement and reputation rules), serving the
+   * queue at random moments so some customers leave on patience. Records
+   * every customer's position after each tick.
    */
   function simulateDay(seed: number): Visit[] {
     const state = createInitialState();
@@ -263,24 +270,20 @@ describe('customer pathing over a simulated day', () => {
     state.reputation = 5;
     const rng = createSeededRandom(seed);
     const serveRng = createSeededRandom(seed + 1000);
+    const clock = createSpawnClock();
     const visits = new Map<Customer, Visit>();
-    let untilSpawn = 5;
     const dt = 0.05;
-    for (let t = 0; t < 600; t += dt) {
-      untilSpawn -= dt;
-      if (untilSpawn <= 0 && state.customers.length < MAX_CUSTOMERS) {
-        untilSpawn = 10 + rng() * 8;
-        const customer = spawnCustomer(state, rng);
-        visits.set(customer, { track: [{ ...customer.position }], served: false });
-      }
-      tickCustomers(state, dt, rng);
+    for (let t = 0; t < DAY_LENGTH_SECONDS - dt; t += dt) {
+      stepSimulation(state, clock, dt, rng);
       const front = queuedCustomers(state)[0];
       if (front && serveRng() < 0.004 && checkoutCustomer(state).ok) {
         const visit = visits.get(front);
         if (visit) visit.served = true;
       }
       for (const customer of state.customers) {
-        visits.get(customer)?.track.push({ ...customer.position });
+        const visit = visits.get(customer);
+        if (visit) visit.track.push({ ...customer.position });
+        else visits.set(customer, { track: [{ ...customer.position }], served: false });
       }
     }
     return [...visits.values()];
@@ -295,40 +298,43 @@ describe('customer pathing over a simulated day', () => {
 
   it('never puts a customer inside a shelf or counter footprint', () => {
     const solids = [...SHELF_FOOTPRINTS, TILL_FOOTPRINT, COMPUTER_FOOTPRINT];
-    for (const track of tracks) {
-      for (const p of track) {
-        expect(
-          solids.some((box) => inside(p, box)),
-          `(${p.x.toFixed(2)}, ${p.z.toFixed(2)})`,
-        ).toBe(false);
-      }
-    }
+    // Collect violations and assert once: an expect per point dominated
+    // this file's runtime.
+    const violations = tracks
+      .flat()
+      .filter((p) => solids.some((box) => inside(p, box)))
+      .map((p) => `(${p.x.toFixed(2)}, ${p.z.toFixed(2)})`);
+    expect(violations).toEqual([]);
   });
 
   it('keeps customers out of the staff-only back room and the partition', () => {
-    for (const track of tracks) {
-      for (const p of track) expect(p.z).toBeLessThan(3.2);
-    }
+    const violations = tracks.flat().filter((p) => p.z >= 3.2);
+    expect(violations).toEqual([]);
   });
 
   it('only crosses the shopfront wall through the door', () => {
+    const crossings: number[] = [];
     for (const track of tracks) {
       for (let i = 1; i < track.length; i++) {
         const a = track[i - 1];
         const b = track[i];
-        if (!a || !b) continue;
-        if ((a.z + 7) * (b.z + 7) < 0) {
-          expect(Math.abs((a.x + b.x) / 2 - SHOPFRONT_DOOR_X)).toBeLessThan(
-            SHOPFRONT_DOOR_HALF_WIDTH,
-          );
-        }
+        if (a && b && (a.z + 7) * (b.z + 7) < 0) crossings.push((a.x + b.x) / 2);
       }
     }
+    expect(crossings.length).toBeGreaterThan(0);
+    const outsideDoor = crossings.filter(
+      (x) => Math.abs(x - SHOPFRONT_DOOR_X) >= SHOPFRONT_DOOR_HALF_WIDTH,
+    );
+    expect(outsideDoor).toEqual([]);
   });
 
   it('enters and leaves through the shopfront', () => {
     expect(ENTRANCE.z).toBeLessThan(-7);
-    for (const track of tracks) expect(track[0]).toEqual(ENTRANCE);
+    // First seen after the spawn frame's step: at most one tick's walk in.
+    const farFromEntrance = tracks.filter(
+      ([first]) => !first || Math.hypot(first.x - ENTRANCE.x, first.z - ENTRANCE.z) > 0.2,
+    );
+    expect(farFromEntrance).toEqual([]);
     // Served customers are removed at the till; everyone else walks out.
     const unserved = visits.filter((visit) => !visit.served);
     const walkedOut = unserved.filter(({ track }) => {

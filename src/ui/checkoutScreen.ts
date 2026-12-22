@@ -7,6 +7,8 @@ export interface CheckoutScreenDeps {
   /** Called after a successful checkout so the shop/HUD refresh. */
   onStateChanged: () => void;
   onClose: () => void;
+  /** Release the mouse while the screen is open (the input layer owns the lock). */
+  releaseLock: () => void;
   toast: (message: string) => void;
   /** Called after a successful sale, e.g. to play the till sound (#28). */
   onSale?: () => void;
@@ -89,7 +91,7 @@ export function createCheckoutScreen(root: HTMLElement, deps: CheckoutScreenDeps
     render();
     overlay.classList.remove('hidden');
     root.classList.remove('hidden');
-    document.exitPointerLock();
+    deps.releaseLock();
   }
 
   payButton.addEventListener('click', () => {

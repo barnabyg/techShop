@@ -11,5 +11,7 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     pool: 'threads',
     maxWorkers: 4,
+    // Stop at the first failure in CI; local runs report every failure.
+    bail: process.env.CI ? 1 : 0,
   },
 });

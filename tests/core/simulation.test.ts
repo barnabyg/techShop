@@ -16,6 +16,7 @@ import {
   shelfFrontPosition,
   type GameState,
 } from '../../src/core/state.js';
+import { makeCustomer } from '../support/fixtures.js';
 
 /** A fully stocked shop, so empty-shelf drag stays out of the way. */
 function stockedState(): GameState {
@@ -34,21 +35,13 @@ function setStock(state: GameState, productId: string, stock: number): void {
 function customerAtHeadsetShelf(basket: Customer['basket'] = []): Customer {
   const index = 3;
   const front = shelfFrontPosition(index);
-  return {
+  return makeCustomer({
     id: 'customer-1',
-    phase: 'browsing',
     wantedProductId: 'headset',
     basket,
     position: { ...front },
-    facing: 0,
-    speed: 1.2,
-    patience: 30,
-    maxPatience: 30,
     waypoints: [{ ...front, shelfId: `shelf-${String(index + 1)}` }],
-    waypointIndex: 0,
-    pickAttempted: false,
-    queueIndex: 0,
-  };
+  });
 }
 
 describe('stepSimulation', () => {
