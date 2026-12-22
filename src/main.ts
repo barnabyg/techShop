@@ -8,17 +8,17 @@ import {
   stockLevel,
 } from './core/inventory.js';
 import { productById } from './core/catalogue.js';
-import { queuedCustomers } from './core/customers.js';
 import { createSpawnClock, stepSimulation } from './core/simulation.js';
 import { PLAYER_START, resolvePlayerPosition } from './core/layout.js';
 import { buildCrateVisual, buildShop, type Interactable } from './render/shop.js';
 import { CustomerRenderer } from './render/customers.js';
 import { createOrderScreen } from './ui/orderScreen.js';
 import { createCheckoutScreen } from './ui/checkoutScreen.js';
-import { nextRentDay, rentDueInDays, type DailySummary } from './core/day.js';
+import { createChangeGate, hudEntries, queueRows } from './ui/hud.js';
+import type { DailySummary } from './core/day.js';
 import { isSimulationPaused } from './core/pause.js';
 import { loadGame, saveGame, type SaveStorage } from './core/save.js';
-import { departureMessage, outOfStockMissMessage, queueRowText } from './core/feedback.js';
+import { departureMessage, outOfStockMissMessage } from './core/feedback.js';
 import { createSfx, createWebAudioContext } from './audio/sfx.js';
 import { installAudioControls } from './audio/controls.js';
 import { installE2eDebug } from './e2eDebug.js';
@@ -178,29 +178,13 @@ function refreshAll(): void {
   renderHud();
 }
 
-/** Last rendered HUD/queue content: skip DOM rebuilds when unchanged (#30). */
-let lastHudKey = '';
-let lastQueueKey = '';
+/** Skip HUD/queue DOM rebuilds on frames where their content is unchanged (#30). */
+const hudChanged = createChangeGate();
+const queueChanged = createChangeGate();
 
 function renderHud(): void {
-  const rentText =
-    rentDueInDays(state) === 1 ? 'Due tomorrow' : `Due Day ${String(nextRentDay(state))}`;
-  const entries: [string, string][] = [
-    ['Cash', `£${state.cash.toFixed(2)}`],
-    ['Day', String(state.day)],
-    ['Reputation', `${state.reputation.toFixed(1)} / 5`],
-    ['Rent', rentText],
-  ];
-  const carried = carriedCrate(state);
-  if (carried) {
-    entries.push([
-      'Carrying',
-      `${productById(carried.productId).name} x${String(carried.quantity)}`,
-    ]);
-  }
-  const key = JSON.stringify(entries);
-  if (key === lastHudKey) return;
-  lastHudKey = key;
+  const entries = hudEntries(state);
+  if (!hudChanged(entries)) return;
   hudEl.textContent = '';
   for (const [label, value] of entries) {
     const item = document.createElement('div');
@@ -463,13 +447,8 @@ const AUTOSAVE_INTERVAL_SECONDS = 15;
 let autosaveTimer = 0;
 
 function renderQueue(): void {
-  const rows = queuedCustomers(state).map((customer, index) => ({
-    low: customer.patience < 10,
-    text: queueRowText(state, customer, index),
-  }));
-  const key = JSON.stringify(rows);
-  if (key === lastQueueKey) return;
-  lastQueueKey = key;
+  const rows = queueRows(state);
+  if (!queueChanged(rows)) return;
   queueNode.textContent = '';
   queueNode.classList.toggle('hidden', rows.length === 0);
   if (rows.length === 0) return;
