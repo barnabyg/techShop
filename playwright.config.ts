@@ -6,12 +6,16 @@ const onCi = Boolean(process.env.CI);
 export default defineConfig<LockOptions>({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
-  timeout: 180_000,
+  // The full loop takes ~80 s on a software-rendered CI runner; a hang
+  // should fail well before burning minutes.
+  timeout: 90_000,
   expect: { timeout: 30_000 },
   fullyParallel: true,
   maxFailures: onCi ? 1 : 0,
-  retries: onCi ? 1 : 0,
-  reporter: onCi ? 'line' : 'list',
+  // No retries: a flake must fail, not pass on the second attempt.
+  retries: 0,
+  // CI keeps line output and adds JUnit XML for per-test durations.
+  reporter: onCi ? [['line'], ['junit', { outputFile: 'test-results/e2e-junit.xml' }]] : 'list',
   use: {
     baseURL: 'http://localhost:4173',
     viewport: { width: 1280, height: 720 },
