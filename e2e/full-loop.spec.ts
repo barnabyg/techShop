@@ -38,6 +38,25 @@ async function snapshot(page: Page): Promise<StateSnapshot> {
   }));
 }
 
+/**
+ * The game loop's pause gate (#25), checked without waiting on wall-clock
+ * time: the debug `advance` runs the same gate the frame loop does and
+ * throws while it is closed.
+ */
+async function expectPaused(page: Page): Promise<void> {
+  const blocked = await (
+    await debugHandle(page)
+  ).evaluate((debug) => {
+    try {
+      debug.advance(0.1);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  expect(blocked, 'simulation should be paused').toBe(true);
+}
+
 async function teleport(page: Page, x: number, z: number): Promise<void> {
   await (
     await debugHandle(page)
@@ -77,10 +96,10 @@ test('full loop: order, carry, restock, serve, day rollover', async ({
 
   // The simulation is paused behind the click-to-capture prompt (#25):
   // no day time passes and no customers arrive before the player clicks in.
-  await page.waitForTimeout(1_500);
-  let paused = await snapshot(page);
-  expect(paused.dayTimeSeconds).toBe(0);
-  expect(paused.reputation).toBe(3);
+  await expectPaused(page);
+  const start = await snapshot(page);
+  expect(start.dayTimeSeconds).toBe(0);
+  expect(start.reputation).toBe(3);
 
   // Capture the pointer lock by clicking the shop.
   await clickIn(page, fakeLock);
@@ -95,9 +114,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({
   await mouseRow.locator('button.order-place').click();
   await expect(page.locator('.order-message')).toContainText('Ordered 4 x Wireless Mouse');
   // The day clock is also frozen while the ordering screen is open (#25).
-  paused = await snapshot(page);
-  await page.waitForTimeout(1_000);
-  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
+  await expectPaused(page);
   let state = await snapshot(page);
   expect(state.cash).toBeCloseTo(250 - 4 * 8);
   expect(state.storage).toHaveLength(1);
@@ -162,9 +179,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({
   await expect(page.locator('.checkout-screen')).toBeVisible();
   await expect(page.locator('.checkout-pay')).toBeEnabled();
   // The day clock is frozen behind the checkout screen too (#25).
-  paused = await snapshot(page);
-  await page.waitForTimeout(1_000);
-  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
+  await expectPaused(page);
   // The checkout screen is static (the simulation is paused behind it), so
   // skip Playwright's frame-by-frame stability wait, which a
   // software-rendered CI runner stretched past the test timeout (#24).
@@ -186,9 +201,7 @@ test('full loop: order, carry, restock, serve, day rollover', async ({
   await expect(page.locator('#day-summary')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#day-summary h2')).toHaveText('Day 1 complete');
   // ...and behind the day summary (#25).
-  paused = await snapshot(page);
-  await page.waitForTimeout(1_000);
-  expect((await snapshot(page)).dayTimeSeconds).toBe(paused.dayTimeSeconds);
+  await expectPaused(page);
   await page.locator('#day-summary button').click();
   await expect(page.locator('#day-summary')).toBeHidden();
   expect((await snapshot(page)).day).toBe(2);
